@@ -18,6 +18,8 @@ export const SatelliteHelloMessageSchema = z.object({
   firmwareVersion: z.string().min(1),
   board: z.string().default("esp32-s3-box-3"),
   sampleRate: z.number().int().default(16000),
+  wakeWordId: z.string().optional(),
+  wakeWordSha256: z.string().optional(),
   token: z.string().optional()
 });
 
@@ -77,6 +79,22 @@ export const BridgeTtsEndMessageSchema = z.object({
   turnId: z.string().min(1)
 });
 
+export const BridgeWakeWordStartMessageSchema = z.object({
+  type: z.literal("wake_word_start"),
+  id: z.string().min(1),
+  name: z.string().min(1),
+  sha256: z.string().min(8),
+  size: z.number().int().positive(),
+  probabilityCutoff: z.number().min(0.1).max(0.999),
+  slidingWindowSize: z.number().int().min(1).max(20),
+  tensorArenaSize: z.number().int().min(8192).max(262144)
+});
+
+export const BridgeWakeWordEndMessageSchema = z.object({
+  type: z.literal("wake_word_end"),
+  id: z.string().min(1)
+});
+
 export const BridgePongMessageSchema = z.object({
   type: z.literal("pong"),
   ts: z.number().int().optional()
@@ -86,6 +104,8 @@ export const BridgeOutboundMessageSchema = z.discriminatedUnion("type", [
   BridgeUiStateMessageSchema,
   BridgeTtsStartMessageSchema,
   BridgeTtsEndMessageSchema,
+  BridgeWakeWordStartMessageSchema,
+  BridgeWakeWordEndMessageSchema,
   BridgePongMessageSchema
 ]);
 export type BridgeOutboundMessage = z.infer<typeof BridgeOutboundMessageSchema>;

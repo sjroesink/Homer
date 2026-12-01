@@ -25,7 +25,7 @@ static homer_ui_mute_toggle_cb_t s_on_mute = NULL;
 static SemaphoreHandle_t s_ui_mutex = NULL;
 static bool s_state_dirty = false;
 static homer_ui_state_t s_pending_state = HOMER_UI_IDLE;
-static char s_pending_title[96] = "Say \"Hi ESP\"";
+static char s_pending_title[96] = "Say \"Hey Jarvis\"";
 static char s_pending_subtitle[96] = "Waiting for command";
 static int s_pending_latency = 0;
 
@@ -198,7 +198,7 @@ void homer_ui_init(homer_ui_touch_talk_cb_t on_talk, homer_ui_mute_toggle_cb_t o
     lv_obj_align(s_latency_label, LV_ALIGN_TOP_RIGHT, -2, 0);
 
     s_title_label = lv_label_create(s_card);
-    lv_label_set_text(s_title_label, "Say \"Hi ESP\"");
+    lv_label_set_text(s_title_label, "Say \"Hey Jarvis\"");
     lv_obj_set_style_text_color(s_title_label, lv_color_hex(0xF8FAFC), 0);
     lv_obj_set_width(s_title_label, 268);
     lv_label_set_long_mode(s_title_label, LV_LABEL_LONG_DOT);

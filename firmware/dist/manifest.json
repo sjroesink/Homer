@@ -1,15 +1,15 @@
 {
   "name": "Homer ESP32-S3-BOX-3 Satellite",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "chipFamily": "ESP32-S3",
   "board": "esp32-s3-box-3",
-  "builtAt": "2026-12-01T13:08:00Z",
+  "builtAt": "2026-12-01T14:16:13Z",
   "available": true,
   "parts": [
     {
       "path": "homer-box3-merged.bin",
       "offset": 0,
-      "size": 4550982
+      "size": 4259844
     }
   ]
 }

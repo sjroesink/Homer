@@ -3,6 +3,7 @@ import {
   Activity,
   Cpu,
   ListFilter,
+  Mic,
   Radio,
   Sliders,
   Zap
@@ -20,8 +21,9 @@ import { FlasherView } from "./components/FlasherView";
 import { ProvidersView } from "./components/ProvidersView";
 import { SatellitesView } from "./components/SatellitesView";
 import { TestConsoleView } from "./components/TestConsoleView";
+import { WakeWordsView } from "./components/WakeWordsView";
 
-type TabId = "flasher" | "providers" | "entities" | "test" | "satellites";
+type TabId = "flasher" | "wakewords" | "providers" | "entities" | "test" | "satellites";
 
 export function App() {
   const [tab, setTab] = useState<TabId>("flasher");
@@ -92,6 +94,12 @@ export function App() {
           <Cpu size={15} /> USB Flasher
         </button>
         <button
+          className={`nav-btn ${tab === "wakewords" ? "active" : ""}`}
+          onClick={() => setTab("wakewords")}
+        >
+          <Mic size={15} /> Wake Words
+        </button>
+        <button
           className={`nav-btn ${tab === "providers" ? "active" : ""}`}
           onClick={() => setTab("providers")}
         >
@@ -119,6 +127,7 @@ export function App() {
 
       <main className="main-content">
         {tab === "flasher" && <FlasherView />}
+        {tab === "wakewords" && <WakeWordsView />}
         {tab === "providers" && (
           <ProvidersView
             config={config}

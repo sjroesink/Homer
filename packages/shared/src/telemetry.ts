@@ -54,6 +54,7 @@ export const SatelliteInfoSchema = z.object({
   uiState: SatelliteUiStateSchema,
   connectedAt: z.string(),
   lastSeenAt: z.string(),
+  wakeWordId: z.string().optional(),
   lastLatencyMs: z.number().nonnegative().optional()
 });
 export type SatelliteInfo = z.infer<typeof SatelliteInfoSchema>;

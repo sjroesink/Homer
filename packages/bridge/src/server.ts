@@ -11,18 +11,22 @@ import {
   HOMER_VERSION,
   HealthResponse,
   TestCommandRequestSchema,
+  WakeWordActivateRequestSchema,
+  WakeWordListResponse,
+  WakeWordUploadRequestSchema,
   WebEventMessage
 } from "@homer/shared";
 import { ConfigStore, DeepPartial } from "./config/store.js";
 import { createDefaultDecisionProviders } from "./decision/providers/index.js";
 import { DecisionRouter } from "./decision/router.js";
 import { HomeAssistantClient } from "./ha/client.js";
-import { SatelliteHub } from "./satellite-hub.js";
+import { ActiveWakeWordPush, SatelliteHub } from "./satellite-hub.js";
 import { DeepgramStreamingSttProvider, MultipartWhisperSttProvider } from "./voice/cloud-stt.js";
 import { NoneTtsProvider, OpenAiTtsProvider } from "./voice/cloud-tts.js";
 import { VoicePipeline } from "./voice/pipeline.js";
 import { SttProvider, TtsProvider } from "./voice/types.js";
 import { WyomingPiperTtsProvider, WyomingSttProvider } from "./voice/wyoming.js";
+import { WakeWordStore } from "./wakewords/store.js";
 
 export interface CreateHomerServerOptions {
   configStore?: ConfigStore;
@@ -32,6 +36,7 @@ export interface CreateHomerServerOptions {
   ttsProviders?: TtsProvider[];
   webDistDir?: string;
   firmwareDistDir?: string;
+  builtinWakeWordsDir?: string;
   autoConnectHa?: boolean;
   logger?: boolean;
 }
@@ -48,11 +53,34 @@ export interface HomerServerBundle {
 export async function createHomerServer(
   opts: CreateHomerServerOptions = {}
 ): Promise<HomerServerBundle> {
-  const app = Fastify({ logger: opts.logger ?? false });
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 4 * 1024 * 1024 });
   await app.register(cors, { origin: true });
   await app.register(websocket);
 
   const configStore = opts.configStore ?? new ConfigStore();
+  const wakeWordStore = new WakeWordStore({
+    builtinDir:
+      opts.builtinWakeWordsDir ??
+      process.env.HOMER_WAKEWORDS_DIR ??
+      path.resolve(process.cwd(), "packages/bridge/wakewords"),
+    customDir: path.join(path.dirname(configStore.getConfigPath()), "wakewords")
+  });
+
+  const getActiveWakeWordPush = (): ActiveWakeWordPush | null => {
+    const wwCfg = configStore.getConfig().wakeWord;
+    const loaded =
+      wakeWordStore.getModel(wwCfg.activeModelId) ?? wakeWordStore.getModel("hey_jarvis");
+    if (!loaded) return null;
+    return {
+      id: loaded.meta.id,
+      name: loaded.meta.name,
+      sha256: loaded.meta.sha256,
+      tflite: loaded.tflite,
+      probabilityCutoff: wwCfg.probabilityCutoffOverride ?? loaded.meta.probabilityCutoff,
+      slidingWindowSize: wwCfg.slidingWindowOverride ?? loaded.meta.slidingWindowSize,
+      tensorArenaSize: loaded.meta.tensorArenaSize
+    };
+  };
   const eventClients = new Set<WebSocket>();
 
   const broadcastEvent = (event: WebEventMessage) => {
@@ -120,6 +148,7 @@ export async function createHomerServer(
   const satelliteHub = new SatelliteHub({
     pipeline,
     getAuthToken: () => configStore.getConfig().satelliteAuthToken,
+    getActiveWakeWord: getActiveWakeWordPush,
     onSatellitesChange: (satellites) => {
       broadcastEvent({ type: "satellites", satellites });
       broadcastEvent({ type: "health", health: getHealth() });
@@ -174,6 +203,98 @@ export async function createHomerServer(
   });
 
   app.get("/api/satellites", async () => satelliteHub.listSatellites());
+
+  app.get("/api/wakewords", async (): Promise<WakeWordListResponse> => {
+    const wwCfg = configStore.getConfig().wakeWord;
+    return {
+      activeModelId: wwCfg.activeModelId,
+      probabilityCutoffOverride: wwCfg.probabilityCutoffOverride,
+      slidingWindowOverride: wwCfg.slidingWindowOverride,
+      models: wakeWordStore.listModels()
+    };
+  });
+
+  app.post("/api/wakewords", async (request, reply) => {
+    const parsed = WakeWordUploadRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+    try {
+      const model = wakeWordStore.uploadModel(parsed.data);
+      if (parsed.data.activate) {
+        configStore.updateConfig({
+          wakeWord: {
+            activeModelId: model.id,
+            probabilityCutoffOverride: null,
+            slidingWindowOverride: null
+          }
+        });
+        const push = getActiveWakeWordPush();
+        if (push) satelliteHub.pushWakeWordToAll(push);
+      }
+      return model;
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : "Failed to upload wake word"
+      });
+    }
+  });
+
+  app.put("/api/wakewords/active", async (request, reply) => {
+    const parsed = WakeWordActivateRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+    const existing = wakeWordStore.getModel(parsed.data.modelId);
+    if (!existing) {
+      return reply.status(404).send({ error: `Wake word '${parsed.data.modelId}' not found` });
+    }
+    configStore.updateConfig({
+      wakeWord: {
+        activeModelId: parsed.data.modelId,
+        ...(parsed.data.probabilityCutoffOverride !== undefined
+          ? { probabilityCutoffOverride: parsed.data.probabilityCutoffOverride }
+          : {}),
+        ...(parsed.data.slidingWindowOverride !== undefined
+          ? { slidingWindowOverride: parsed.data.slidingWindowOverride }
+          : {})
+      }
+    });
+    const push = getActiveWakeWordPush();
+    if (push) satelliteHub.pushWakeWordToAll(push);
+
+    const wwCfg = configStore.getConfig().wakeWord;
+    return {
+      activeModelId: wwCfg.activeModelId,
+      probabilityCutoffOverride: wwCfg.probabilityCutoffOverride,
+      slidingWindowOverride: wwCfg.slidingWindowOverride,
+      models: wakeWordStore.listModels()
+    };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/wakewords/:id", async (request, reply) => {
+    const { id } = request.params;
+    const deleted = wakeWordStore.deleteModel(id);
+    if (!deleted) {
+      return reply.status(404).send({ error: "Custom wake word model not found" });
+    }
+    if (configStore.getConfig().wakeWord.activeModelId === id) {
+      configStore.updateConfig({
+        wakeWord: {
+          activeModelId: "hey_jarvis",
+          probabilityCutoffOverride: null,
+          slidingWindowOverride: null
+        }
+      });
+      const push = getActiveWakeWordPush();
+      if (push) satelliteHub.pushWakeWordToAll(push);
+    }
+    return { deleted: true };
+  });
 
   app.get("/api/traces", async () => pipeline.getRecentTraces(50));
 

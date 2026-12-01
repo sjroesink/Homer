@@ -5,7 +5,10 @@ idf_component_register(
         "homer_ui.c"
         "homer_net.c"
         "homer_audio.c"
+        "homer_mww.cpp"
     INCLUDE_DIRS "."
+    EMBED_FILES
+        "models/hey_jarvis.tflite"
     REQUIRES
         nvs_flash
         esp_wifi
@@ -14,4 +17,5 @@ idf_component_register(
         json
         driver
         esp_timer
+        mbedtls
 )

@@ -5,6 +5,10 @@ import {
   PublicHomerConfig,
   SatelliteInfo,
   TestCommandRequest,
+  WakeWordActivateRequest,
+  WakeWordListResponse,
+  WakeWordModel,
+  WakeWordUploadRequest,
   WebEventMessage
 } from "@homer/shared";
 
@@ -66,6 +70,21 @@ export const homerApi = {
     }),
   getEntities: () => fetchJson<HaEntitiesResponse>("api/ha/entities"),
   getSatellites: () => fetchJson<SatelliteInfo[]>("api/satellites"),
+  getWakeWords: () => fetchJson<WakeWordListResponse>("api/wakewords"),
+  uploadWakeWord: (req: WakeWordUploadRequest) =>
+    fetchJson<WakeWordModel>("api/wakewords", {
+      method: "POST",
+      body: JSON.stringify(req)
+    }),
+  activateWakeWord: (req: WakeWordActivateRequest) =>
+    fetchJson<WakeWordListResponse>("api/wakewords/active", {
+      method: "PUT",
+      body: JSON.stringify(req)
+    }),
+  deleteWakeWord: (id: string) =>
+    fetchJson<{ deleted: boolean }>(`api/wakewords/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    }),
   getTraces: () => fetchJson<PipelineTrace[]>("api/traces"),
   getFirmwareManifest: () => fetchJson<FirmwareManifest>("api/firmware/manifest"),
   testCommand: (req: TestCommandRequest) =>

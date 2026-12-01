@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DecisionProviderIdSchema, LanguageSchema } from "./decision.js";
+import { WakeWordConfigSchema } from "./wakeword.js";
 
 export const SttProviderIdSchema = z.enum([
   "wyoming",
@@ -137,6 +138,7 @@ export const HomerConfigSchema = z.object({
   stt: SttConfigSchema.default({}),
   tts: TtsConfigSchema.default({}),
   entities: EntityExposureConfigSchema.default({}),
+  wakeWord: WakeWordConfigSchema.default({}),
   satelliteAuthToken: z.string().default("")
 });
 export type HomerConfig = z.infer<typeof HomerConfigSchema>;
@@ -218,6 +220,7 @@ export const PublicHomerConfigSchema = z.object({
     })
   }),
   entities: EntityExposureConfigSchema,
+  wakeWord: WakeWordConfigSchema,
   satelliteAuthToken: RedactedSecretMetaSchema
 });
 export type PublicHomerConfig = z.infer<typeof PublicHomerConfigSchema>;

@@ -24,6 +24,7 @@ ENV HOST=0.0.0.0
 ENV HOMER_DATA_DIR=/data
 ENV HOMER_WEB_DIR=/app/packages/web/dist
 ENV HOMER_FIRMWARE_DIR=/app/firmware/dist
+ENV HOMER_WAKEWORDS_DIR=/app/packages/bridge/wakewords
 
 RUN corepack enable && corepack prepare pnpm@10.32.1 --activate
 
@@ -35,6 +36,7 @@ RUN pnpm install --prod --frozen-lockfile --filter @homer/bridge...
 
 COPY --from=builder /app/packages/shared/dist packages/shared/dist
 COPY --from=builder /app/packages/bridge/dist packages/bridge/dist
+COPY packages/bridge/wakewords packages/bridge/wakewords
 COPY --from=builder /app/packages/web/dist packages/web/dist
 COPY firmware/dist firmware/dist
 COPY addon/run.sh /app/run.sh

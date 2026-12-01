@@ -4,15 +4,22 @@
 #include <string.h>
 #include "cJSON.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_websocket_client.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "homer_mww.h"
 #include "homer_ui.h"
 
 static const char *TAG = "homer_net";
+
+typedef enum {
+    RX_BIN_TTS = 0,
+    RX_BIN_WAKE_WORD = 1,
+} rx_bin_mode_t;
 
 static esp_websocket_client_handle_t s_ws = NULL;
 static bool s_wifi_should_connect = false;
@@ -22,6 +29,35 @@ static homer_net_pcm_rx_cb_t s_on_tts_pcm = NULL;
 static homer_net_chime_cb_t s_on_chime = NULL;
 static char s_text_buf[1024];
 static size_t s_text_len = 0;
+static bool s_cur_frame_is_bin = false;
+
+static rx_bin_mode_t s_rx_bin_mode = RX_BIN_TTS;
+static uint8_t *s_ww_buf = NULL;
+static size_t s_ww_expected = 0;
+static size_t s_ww_received = 0;
+static char s_ww_id[64] = "";
+static char s_ww_name[64] = "";
+static float s_ww_cutoff = 0.90f;
+static int s_ww_window = 5;
+static size_t s_ww_arena = 32768;
+
+static void reset_ww_rx_buffer(void)
+{
+    if (s_ww_buf) {
+        heap_caps_free(s_ww_buf);
+        s_ww_buf = NULL;
+    }
+    s_ww_expected = 0;
+    s_ww_received = 0;
+    s_rx_bin_mode = RX_BIN_TTS;
+}
+
+static void show_idle_wake_prompt(const char *subtitle)
+{
+    char prompt[96];
+    snprintf(prompt, sizeof(prompt), "Say \"%s\"", homer_mww_get_active_name());
+    homer_ui_set_state(HOMER_UI_IDLE, prompt, subtitle ? subtitle : "Ready", 0);
+}
 
 static void start_websocket_client(void);
 
@@ -47,6 +83,8 @@ static void send_hello(void)
     cJSON_AddStringToObject(root, "firmwareVersion", HOMER_FW_VERSION);
     cJSON_AddStringToObject(root, "board", "esp32-s3-box-3");
     cJSON_AddNumberToObject(root, "sampleRate", 16000);
+    cJSON_AddStringToObject(root, "wakeWordId", homer_mww_get_active_id());
+    cJSON_AddStringToObject(root, "wakeWordSha256", homer_mww_get_active_sha256());
     if (strlen(cfg.device_token) > 0) {
         cJSON_AddStringToObject(root, "token", cfg.device_token);
     }
@@ -60,7 +98,12 @@ static void handle_ws_json(const char *json_str)
     if (!root) return;
 
     cJSON *type = cJSON_GetObjectItem(root, "type");
-    if (cJSON_IsString(type) && strcmp(type->valuestring, "ui_state") == 0) {
+    if (!cJSON_IsString(type)) {
+        cJSON_Delete(root);
+        return;
+    }
+
+    if (strcmp(type->valuestring, "ui_state") == 0) {
         cJSON *st = cJSON_GetObjectItem(root, "state");
         cJSON *title = cJSON_GetObjectItem(root, "title");
         cJSON *sub = cJSON_GetObjectItem(root, "subtitle");
@@ -76,16 +119,78 @@ static void handle_ws_json(const char *json_str)
             else if (strcmp(st->valuestring, "muted") == 0) ui_st = HOMER_UI_MUTED;
         }
 
-        homer_ui_set_state(
-            ui_st,
-            cJSON_IsString(title) ? title->valuestring : NULL,
-            cJSON_IsString(sub) ? sub->valuestring : NULL,
-            cJSON_IsNumber(lat) ? (int)lat->valuedouble : 0
-        );
+        if (ui_st == HOMER_UI_IDLE && !cJSON_IsString(title)) {
+            show_idle_wake_prompt(cJSON_IsString(sub) ? sub->valuestring : "Connected to Homer");
+        } else {
+            homer_ui_set_state(
+                ui_st,
+                cJSON_IsString(title) ? title->valuestring : NULL,
+                cJSON_IsString(sub) ? sub->valuestring : NULL,
+                cJSON_IsNumber(lat) ? (int)lat->valuedouble : 0
+            );
+        }
 
         if (cJSON_IsString(chime) && s_on_chime) {
             s_on_chime(chime->valuestring);
         }
+    } else if (strcmp(type->valuestring, "tts_start") == 0) {
+        s_rx_bin_mode = RX_BIN_TTS;
+    } else if (strcmp(type->valuestring, "tts_end") == 0) {
+        s_rx_bin_mode = RX_BIN_TTS;
+    } else if (strcmp(type->valuestring, "wake_word_start") == 0) {
+        reset_ww_rx_buffer();
+        cJSON *id = cJSON_GetObjectItem(root, "id");
+        cJSON *name = cJSON_GetObjectItem(root, "name");
+        cJSON *size = cJSON_GetObjectItem(root, "size");
+        cJSON *cutoff = cJSON_GetObjectItem(root, "probabilityCutoff");
+        cJSON *win = cJSON_GetObjectItem(root, "slidingWindowSize");
+        cJSON *arena = cJSON_GetObjectItem(root, "tensorArenaSize");
+
+        size_t expected = cJSON_IsNumber(size) ? (size_t)size->valuedouble : 0;
+        if (expected >= 16 && expected <= 512 * 1024) {
+            s_ww_buf = (uint8_t *)heap_caps_malloc(expected, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (s_ww_buf) {
+                s_ww_expected = expected;
+                s_ww_received = 0;
+                strncpy(s_ww_id, cJSON_IsString(id) ? id->valuestring : "custom", sizeof(s_ww_id) - 1);
+                s_ww_id[sizeof(s_ww_id) - 1] = '\0';
+                strncpy(s_ww_name, cJSON_IsString(name) ? name->valuestring : s_ww_id, sizeof(s_ww_name) - 1);
+                s_ww_name[sizeof(s_ww_name) - 1] = '\0';
+                s_ww_cutoff = cJSON_IsNumber(cutoff) ? (float)cutoff->valuedouble : 0.90f;
+                s_ww_window = cJSON_IsNumber(win) ? (int)win->valuedouble : 5;
+                s_ww_arena = cJSON_IsNumber(arena) ? (size_t)arena->valuedouble : 32768;
+                s_rx_bin_mode = RX_BIN_WAKE_WORD;
+                ESP_LOGI(TAG, "Receiving wake word '%s' (%u bytes)...", s_ww_name, (unsigned)expected);
+                homer_ui_set_state(HOMER_UI_PROCESSING, "Updating Wake Word", s_ww_name, 0);
+            } else {
+                ESP_LOGE(TAG, "Failed to allocate %u bytes for wake word transfer", (unsigned)expected);
+            }
+        }
+    } else if (strcmp(type->valuestring, "wake_word_end") == 0) {
+        if (s_rx_bin_mode == RX_BIN_WAKE_WORD && s_ww_buf && s_ww_received == s_ww_expected) {
+            esp_err_t err = homer_mww_load_model(
+                s_ww_id,
+                s_ww_name,
+                s_ww_buf,
+                s_ww_received,
+                s_ww_cutoff,
+                s_ww_window,
+                s_ww_arena
+            );
+            if (err == ESP_OK) {
+                show_idle_wake_prompt("Wake word updated");
+            } else {
+                homer_ui_set_state(HOMER_UI_ERROR, "Wake Word Error", "Model load failed", 0);
+            }
+        } else if (s_rx_bin_mode == RX_BIN_WAKE_WORD) {
+            ESP_LOGW(
+                TAG,
+                "Wake word transfer incomplete: %u / %u bytes",
+                (unsigned)s_ww_received,
+                (unsigned)s_ww_expected
+            );
+        }
+        reset_ww_rx_buffer();
     }
 
     cJSON_Delete(root);
@@ -101,8 +206,9 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         case WEBSOCKET_EVENT_CONNECTED:
             ESP_LOGI(TAG, "Connected to Homer Bridge");
             s_ws_connected = true;
+            reset_ww_rx_buffer();
             homer_ui_set_connection_status(s_wifi_connected, true);
-            homer_ui_set_state(HOMER_UI_IDLE, "Say \"Hi ESP\"", "Connected to Homer", 0);
+            show_idle_wake_prompt("Connected to Homer");
             send_hello();
             homer_serial_emit_status("bridge_connected", "Connected to Homer Bridge", NULL);
             break;
@@ -110,16 +216,29 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
         case WEBSOCKET_EVENT_DISCONNECTED:
             ESP_LOGW(TAG, "Disconnected from Homer Bridge");
             s_ws_connected = false;
+            reset_ww_rx_buffer();
             homer_ui_set_connection_status(s_wifi_connected, false);
             break;
 
         case WEBSOCKET_EVENT_DATA:
             if (data->op_code == 0x02) {
-                // Binary 16kHz mono PCM TTS frame
-                if (s_on_tts_pcm && data->data_len > 0) {
-                    s_on_tts_pcm((const uint8_t *)data->data_ptr, (size_t)data->data_len);
+                s_cur_frame_is_bin = true;
+            } else if (data->op_code == 0x01) {
+                s_cur_frame_is_bin = false;
+            }
+
+            if (data->op_code == 0x02 || (data->op_code == 0x00 && s_cur_frame_is_bin)) {
+                if (data->data_len > 0) {
+                    if (s_rx_bin_mode == RX_BIN_WAKE_WORD) {
+                        if (s_ww_buf && s_ww_received + (size_t)data->data_len <= s_ww_expected) {
+                            memcpy(s_ww_buf + s_ww_received, data->data_ptr, (size_t)data->data_len);
+                            s_ww_received += (size_t)data->data_len;
+                        }
+                    } else if (s_on_tts_pcm) {
+                        s_on_tts_pcm((const uint8_t *)data->data_ptr, (size_t)data->data_len);
+                    }
                 }
-            } else if (data->op_code == 0x01 || data->op_code == 0x00) {
+            } else if (data->op_code == 0x01 || (data->op_code == 0x00 && !s_cur_frame_is_bin)) {
                 if (data->payload_offset == 0) {
                     s_text_len = 0;
                 }

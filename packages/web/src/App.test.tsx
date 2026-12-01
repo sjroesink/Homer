@@ -80,6 +80,11 @@ describe("Homer Web UI components", () => {
             includedEntityIds: [],
             excludedEntityIds: []
           },
+          wakeWord: {
+            activeModelId: "hey_jarvis",
+            probabilityCutoffOverride: null,
+            slidingWindowOverride: null
+          },
           satelliteAuthToken: { configured: false, masked: "" }
         }}
       />

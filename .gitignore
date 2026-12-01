@@ -3,6 +3,7 @@ packages/*/dist/
 coverage/
 .env
 data/
+trainer/data/
 firmware/build/
 firmware/managed_components/
 firmware/sdkconfig

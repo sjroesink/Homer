@@ -15,6 +15,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "homer_mww.h"
 #include "homer_net.h"
 #include "homer_ui.h"
 
@@ -91,7 +92,10 @@ void homer_audio_set_muted(bool muted)
         s_capturing = false;
         homer_ui_set_state(HOMER_UI_MUTED, "Microphone Muted", "Tap Unmute to listen", 0);
     } else {
-        homer_ui_set_state(HOMER_UI_IDLE, "Say \"Hi ESP\"", "Ready", 0);
+        homer_mww_reset();
+        char prompt[96];
+        snprintf(prompt, sizeof(prompt), "Say \"%s\"", homer_mww_get_active_name());
+        homer_ui_set_state(HOMER_UI_IDLE, prompt, "Ready", 0);
     }
     homer_net_send_mute_state(muted);
 }
@@ -158,17 +162,20 @@ static void afe_fetch_task(void *arg)
             continue;
         }
 
-        if (!s_capturing && res->wakeup_state == WAKENET_DETECTED) {
-            ESP_LOGI(TAG, "Wake word detected!");
-            start_capture_turn("wake_word");
-            turn_start_us = esp_timer_get_time();
-            silence_start_us = 0;
-            saw_speech = false;
+        size_t samples = (size_t)res->data_size / sizeof(int16_t);
+
+        if (!s_capturing) {
+            if (samples > 0 && homer_mww_feed(res->data, samples)) {
+                ESP_LOGI(TAG, "microWakeWord '%s' detected!", homer_mww_get_active_name());
+                start_capture_turn("wake_word");
+                turn_start_us = esp_timer_get_time();
+                silence_start_us = 0;
+                saw_speech = false;
+            }
             continue;
         }
 
         if (s_capturing) {
-            size_t samples = (size_t)res->data_size / sizeof(int16_t);
             if (samples > 0) {
                 homer_net_send_audio(res->data, samples);
             }
@@ -183,6 +190,7 @@ static void afe_fetch_task(void *arg)
                 } else if ((now_us - silence_start_us) >= 650000) {
                     // 650ms post-speech silence -> fast endpointing
                     s_capturing = false;
+                    homer_mww_reset();
                     homer_ui_set_state(HOMER_UI_PROCESSING, "Thinking...", "Routing decision", 0);
                     homer_net_send_eos(s_turn_id, "vad");
                 }
@@ -191,6 +199,7 @@ static void afe_fetch_task(void *arg)
             // Hard max capture duration: 6 seconds
             if (s_capturing && (now_us - turn_start_us) >= 6000000) {
                 s_capturing = false;
+                homer_mww_reset();
                 homer_ui_set_state(HOMER_UI_PROCESSING, "Thinking...", "Routing decision", 0);
                 homer_net_send_eos(s_turn_id, "timeout");
             }
@@ -235,10 +244,9 @@ void homer_audio_init(void)
         }
     }
 
-    srmodel_list_t *models = esp_srmodel_init("model");
-    afe_config_t *afe_cfg = afe_config_init("MM", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
+    afe_config_t *afe_cfg = afe_config_init("MM", NULL, AFE_TYPE_SR, AFE_MODE_LOW_COST);
     if (afe_cfg) {
-        afe_cfg->wakenet_init = (models != NULL);
+        afe_cfg->wakenet_init = false;
         afe_cfg->vad_init = true;
         afe_cfg->vad_mode = VAD_MODE_3;
         afe_cfg->se_init = true;
@@ -253,8 +261,8 @@ void homer_audio_init(void)
 
     if (s_afe_data && s_mic_dev) {
         xTaskCreatePinnedToCore(mic_feed_task, "homer_mic", 6144, NULL, 6, NULL, 0);
-        xTaskCreatePinnedToCore(afe_fetch_task, "homer_afe", 8192, NULL, 5, NULL, 1);
-        ESP_LOGI(TAG, "Audio front-end and WakeNet initialized");
+        xTaskCreatePinnedToCore(afe_fetch_task, "homer_afe", 12288, NULL, 5, NULL, 1);
+        ESP_LOGI(TAG, "Audio front-end (VAD+SE) and microWakeWord initialized");
     } else {
         ESP_LOGE(TAG, "Failed to initialize AFE or microphone codec");
     }
