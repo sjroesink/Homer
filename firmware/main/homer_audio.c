@@ -1,0 +1,248 @@
+#include "homer_audio.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "bsp/esp-box-3.h"
+#include "esp_afe_config.h"
+#include "esp_afe_sr_iface.h"
+#include "esp_afe_sr_models.h"
+#include "esp_codec_dev.h"
+#include "esp_log.h"
+#include "model_path.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "homer_net.h"
+#include "homer_ui.h"
+
+static const char *TAG = "homer_audio";
+
+static esp_codec_dev_handle_t s_mic_dev = NULL;
+static esp_codec_dev_handle_t s_spk_dev = NULL;
+static SemaphoreHandle_t s_spk_mutex = NULL;
+
+static const esp_afe_sr_iface_t *s_afe_handle = NULL;
+static esp_afe_sr_data_t *s_afe_data = NULL;
+
+static volatile bool s_muted = false;
+static volatile bool s_capturing = false;
+static volatile bool s_manual_trigger = false;
+static char s_turn_id[32];
+static uint32_t s_turn_seq = 0;
+
+static void play_tone(int freq_hz, int duration_ms, float amp)
+{
+    if (!s_spk_dev || !s_spk_mutex) return;
+    int samples = (16000 * duration_ms) / 1000;
+    int16_t *buf = (int16_t *)malloc((size_t)samples * sizeof(int16_t));
+    if (!buf) return;
+
+    const float two_pi_f = 6.2831853f * (float)freq_hz / 16000.0f;
+    for (int i = 0; i < samples; i++) {
+        float env = 1.0f;
+        if (i < 120) env = (float)i / 120.0f;
+        else if (i > samples - 160) env = (float)(samples - i) / 160.0f;
+        buf[i] = (int16_t)(sinf(two_pi_f * (float)i) * amp * env * 22000.0f);
+    }
+
+    xSemaphoreTake(s_spk_mutex, portMAX_DELAY);
+    esp_codec_dev_write(s_spk_dev, buf, samples * (int)sizeof(int16_t));
+    xSemaphoreGive(s_spk_mutex);
+    free(buf);
+}
+
+void homer_audio_play_chime(const char *chime_name)
+{
+    if (!chime_name || strcmp(chime_name, "none") == 0) return;
+    if (strcmp(chime_name, "listen") == 0) {
+        play_tone(660, 70, 0.35f);
+        play_tone(880, 90, 0.35f);
+    } else if (strcmp(chime_name, "success") == 0) {
+        play_tone(784, 70, 0.35f);
+        play_tone(1046, 110, 0.35f);
+    } else if (strcmp(chime_name, "error") == 0) {
+        play_tone(330, 140, 0.40f);
+        play_tone(240, 180, 0.40f);
+    }
+}
+
+void homer_audio_play_pcm(const uint8_t *pcm, size_t len)
+{
+    if (!s_spk_dev || !s_spk_mutex || !pcm || len == 0) return;
+    xSemaphoreTake(s_spk_mutex, portMAX_DELAY);
+    esp_codec_dev_write(s_spk_dev, (void *)pcm, (int)len);
+    xSemaphoreGive(s_spk_mutex);
+}
+
+void homer_audio_trigger_manual_turn(void)
+{
+    if (!s_muted) {
+        s_manual_trigger = true;
+    }
+}
+
+void homer_audio_set_muted(bool muted)
+{
+    s_muted = muted;
+    if (muted) {
+        s_capturing = false;
+        homer_ui_set_state(HOMER_UI_MUTED, "Microphone Muted", "Tap Unmute to listen", 0);
+    } else {
+        homer_ui_set_state(HOMER_UI_IDLE, "Say \"Hi ESP\"", "Ready", 0);
+    }
+    homer_net_send_mute_state(muted);
+}
+
+static void start_capture_turn(const char *trigger)
+{
+    if (!homer_net_is_bridge_connected()) {
+        homer_ui_set_state(HOMER_UI_DISCONNECTED, "Bridge Offline", "Check Wi-Fi / Homer", 0);
+        homer_audio_play_chime("error");
+        return;
+    }
+
+    snprintf(s_turn_id, sizeof(s_turn_id), "t%lu", (unsigned long)(++s_turn_seq));
+    s_capturing = true;
+    homer_ui_set_state(HOMER_UI_LISTENING, "Listening...", "Speak your command", 0);
+    homer_audio_play_chime("listen");
+    homer_net_send_wake(s_turn_id, trigger);
+}
+
+static void mic_feed_task(void *arg)
+{
+    (void)arg;
+    int chunksize = s_afe_handle->get_feed_chunksize(s_afe_data);
+    int nch = s_afe_handle->get_feed_channel_num(s_afe_data);
+    size_t bytes = (size_t)(chunksize * nch * (int)sizeof(int16_t));
+    int16_t *buf = (int16_t *)malloc(bytes);
+
+    while (buf) {
+        if (esp_codec_dev_read(s_mic_dev, buf, (int)bytes) == ESP_OK) {
+            if (!s_muted) {
+                s_afe_handle->feed(s_afe_data, buf);
+            }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+    vTaskDelete(NULL);
+}
+
+static void afe_fetch_task(void *arg)
+{
+    (void)arg;
+    int64_t turn_start_us = 0;
+    int64_t silence_start_us = 0;
+    bool saw_speech = false;
+
+    while (true) {
+        if (s_manual_trigger && !s_capturing && !s_muted) {
+            s_manual_trigger = false;
+            start_capture_turn("touch");
+            turn_start_us = esp_timer_get_time();
+            silence_start_us = 0;
+            saw_speech = false;
+        }
+
+        afe_fetch_result_t *res = s_afe_handle->fetch(s_afe_data);
+        if (!res || res->ret_value == ESP_FAIL) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+
+        if (s_muted) {
+            s_capturing = false;
+            continue;
+        }
+
+        if (!s_capturing && res->wakeup_state == WAKENET_DETECTED) {
+            ESP_LOGI(TAG, "Wake word detected!");
+            start_capture_turn("wake_word");
+            turn_start_us = esp_timer_get_time();
+            silence_start_us = 0;
+            saw_speech = false;
+            continue;
+        }
+
+        if (s_capturing) {
+            size_t samples = (size_t)res->data_size / sizeof(int16_t);
+            if (samples > 0) {
+                homer_net_send_audio(res->data, samples);
+            }
+
+            int64_t now_us = esp_timer_get_time();
+            if (res->vad_state == VAD_SPEECH) {
+                saw_speech = true;
+                silence_start_us = 0;
+            } else if (saw_speech) {
+                if (silence_start_us == 0) {
+                    silence_start_us = now_us;
+                } else if ((now_us - silence_start_us) >= 650000) {
+                    // 650ms post-speech silence -> fast endpointing
+                    s_capturing = false;
+                    homer_ui_set_state(HOMER_UI_PROCESSING, "Thinking...", "Routing decision", 0);
+                    homer_net_send_eos(s_turn_id, "vad");
+                }
+            }
+
+            // Hard max capture duration: 6 seconds
+            if (s_capturing && (now_us - turn_start_us) >= 6000000) {
+                s_capturing = false;
+                homer_ui_set_state(HOMER_UI_PROCESSING, "Thinking...", "Routing decision", 0);
+                homer_net_send_eos(s_turn_id, "timeout");
+            }
+        }
+    }
+}
+
+void homer_audio_init(void)
+{
+    s_spk_mutex = xSemaphoreCreateMutex();
+    bsp_i2c_init();
+
+    s_mic_dev = bsp_audio_codec_microphone_init();
+    s_spk_dev = bsp_audio_codec_speaker_init();
+
+    esp_codec_dev_sample_info_t fs_mic = {
+        .sample_rate = 16000,
+        .channel = 2,
+        .bits_per_sample = 16,
+    };
+    if (s_mic_dev) {
+        esp_codec_dev_set_in_gain(s_mic_dev, 30.0f);
+        esp_codec_dev_open(s_mic_dev, &fs_mic);
+    }
+
+    esp_codec_dev_sample_info_t fs_spk = {
+        .sample_rate = 16000,
+        .channel = 1,
+        .bits_per_sample = 16,
+    };
+    if (s_spk_dev) {
+        esp_codec_dev_set_out_vol(s_spk_dev, 75);
+        esp_codec_dev_open(s_spk_dev, &fs_spk);
+    }
+
+    srmodel_list_t *models = esp_srmodel_init("model");
+    afe_config_t *afe_cfg = afe_config_init("MM", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
+    afe_cfg->wakenet_init = true;
+    afe_cfg->vad_init = true;
+    afe_cfg->vad_mode = VAD_MODE_3;
+    afe_cfg->se_init = true;
+    afe_cfg->aec_init = false;
+
+    s_afe_handle = esp_afe_handle_from_config(afe_cfg);
+    s_afe_data = s_afe_handle->create_from_config(afe_cfg);
+    afe_config_free(afe_cfg);
+
+    if (s_afe_data && s_mic_dev) {
+        xTaskCreatePinnedToCore(mic_feed_task, "homer_mic", 4096, NULL, 6, NULL, 0);
+        xTaskCreatePinnedToCore(afe_fetch_task, "homer_afe", 6144, NULL, 5, NULL, 1);
+        ESP_LOGI(TAG, "Audio front-end and WakeNet initialized");
+    } else {
+        ESP_LOGE(TAG, "Failed to initialize AFE or microphone codec");
+    }
+}

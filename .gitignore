@@ -1,0 +1,10 @@
+node_modules/
+packages/*/dist/
+coverage/
+.env
+data/
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+*.log
