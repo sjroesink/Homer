@@ -7,6 +7,7 @@ import {
   checkWebSerialSupport,
   flashEsp32Box3,
   provisionOverSerial,
+  readSerialLogs,
   requestSerialPort
 } from "../flasher/web-serial";
 
@@ -182,6 +183,23 @@ export function FlasherView() {
               onClick={() => void requestSerialPort().then(setPort).catch(() => undefined)}
             >
               Select USB Port
+            </button>
+            <button
+              className="btn"
+              disabled={!capability.supported || flashing || provisioning}
+              onClick={async () => {
+                setProvisioning(true);
+                try {
+                  const p = await ensurePort();
+                  await readSerialLogs({ port: p, onLog: appendLog, durationMs: 5000 });
+                } catch (err) {
+                  appendLog(`Serial read error: ${err instanceof Error ? err.message : String(err)}`);
+                } finally {
+                  setProvisioning(false);
+                }
+              }}
+            >
+              Read Serial Logs
             </button>
           </div>
 

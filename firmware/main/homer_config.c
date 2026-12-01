@@ -108,6 +108,8 @@ void homer_config_get(homer_config_t *out_cfg)
     }
 }
 
+static bool s_usb_jtag_installed = false;
+
 void homer_serial_emit_status(const char *status, const char *message, const char *ip)
 {
     cJSON *root = cJSON_CreateObject();
@@ -118,8 +120,13 @@ void homer_serial_emit_status(const char *status, const char *message, const cha
 
     char *json_str = cJSON_PrintUnformatted(root);
     if (json_str) {
-        printf("%s\n", json_str);
-        fflush(stdout);
+        if (s_usb_jtag_installed) {
+            usb_serial_jtag_write_bytes(json_str, strlen(json_str), pdMS_TO_TICKS(100));
+            usb_serial_jtag_write_bytes("\n", 1, pdMS_TO_TICKS(100));
+        } else {
+            printf("%s\n", json_str);
+            fflush(stdout);
+        }
         free(json_str);
     }
     cJSON_Delete(root);
@@ -176,7 +183,9 @@ static void serial_provisioning_task(void *arg)
         .rx_buffer_size = 1024,
         .tx_buffer_size = 1024,
     };
-    usb_serial_jtag_driver_install(&usb_cfg);
+    if (usb_serial_jtag_driver_install(&usb_cfg) == ESP_OK) {
+        s_usb_jtag_installed = true;
+    }
 
     char line_buf[512];
     size_t pos = 0;

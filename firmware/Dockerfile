@@ -14,14 +14,14 @@ RUN . /opt/esp/idf/export.sh \
       if [ -n "$MODEL_OFFSET" ]; then EXTRA_ARGS="$MODEL_OFFSET build/srmodels/srmodels.bin"; fi; \
     fi \
  && esptool.py --chip esp32s3 merge_bin -o /out/homer-box3-merged.bin \
-      --flash_mode qio --flash_freq 80m --flash_size 16MB \
+      --flash_mode dio --flash_freq 80m --flash_size 16MB \
       0x0 build/bootloader/bootloader.bin \
       0x8000 build/partition_table/partition-table.bin \
       0x10000 build/homer_box3.bin \
       $EXTRA_ARGS \
  && BIN_SIZE=$(wc -c < /out/homer-box3-merged.bin | tr -d ' ') \
  && BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ") \
- && printf '{\n  "name": "Homer ESP32-S3-BOX-3 Satellite",\n  "version": "0.1.0",\n  "chipFamily": "ESP32-S3",\n  "board": "esp32-s3-box-3",\n  "builtAt": "%s",\n  "available": true,\n  "parts": [\n    {\n      "path": "homer-box3-merged.bin",\n      "offset": 0,\n      "size": %s\n    }\n  ]\n}\n' "$BUILT_AT" "$BIN_SIZE" > /out/manifest.json
+ && printf '{\n  "name": "Homer ESP32-S3-BOX-3 Satellite",\n  "version": "0.1.1",\n  "chipFamily": "ESP32-S3",\n  "board": "esp32-s3-box-3",\n  "builtAt": "%s",\n  "available": true,\n  "parts": [\n    {\n      "path": "homer-box3-merged.bin",\n      "offset": 0,\n      "size": %s\n    }\n  ]\n}\n' "$BUILT_AT" "$BIN_SIZE" > /out/manifest.json
 
 FROM scratch AS export
 COPY --from=fw-builder /out/ /

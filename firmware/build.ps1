@@ -20,7 +20,7 @@ if [ -f build/srmodels/srmodels.bin ]; then
   fi
 fi
 esptool.py --chip esp32s3 merge_bin -o /project/dist/homer-box3-merged.bin \
-  --flash_mode qio --flash_freq 80m --flash_size 16MB \
+  --flash_mode dio --flash_freq 80m --flash_size 16MB \
   0x0 build/bootloader/bootloader.bin \
   0x8000 build/partition_table/partition-table.bin \
   0x10000 build/homer_box3.bin \

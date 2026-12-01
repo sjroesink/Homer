@@ -202,6 +202,7 @@ void homer_audio_init(void)
 {
     s_spk_mutex = xSemaphoreCreateMutex();
     bsp_i2c_init();
+    bsp_audio_init(NULL);
 
     s_mic_dev = bsp_audio_codec_microphone_init();
     s_spk_dev = bsp_audio_codec_speaker_init();
@@ -228,15 +229,19 @@ void homer_audio_init(void)
 
     srmodel_list_t *models = esp_srmodel_init("model");
     afe_config_t *afe_cfg = afe_config_init("MM", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
-    afe_cfg->wakenet_init = true;
-    afe_cfg->vad_init = true;
-    afe_cfg->vad_mode = VAD_MODE_3;
-    afe_cfg->se_init = true;
-    afe_cfg->aec_init = false;
+    if (afe_cfg) {
+        afe_cfg->wakenet_init = (models != NULL);
+        afe_cfg->vad_init = true;
+        afe_cfg->vad_mode = VAD_MODE_3;
+        afe_cfg->se_init = true;
+        afe_cfg->aec_init = false;
 
-    s_afe_handle = esp_afe_handle_from_config(afe_cfg);
-    s_afe_data = s_afe_handle->create_from_config(afe_cfg);
-    afe_config_free(afe_cfg);
+        s_afe_handle = esp_afe_handle_from_config(afe_cfg);
+        if (s_afe_handle) {
+            s_afe_data = s_afe_handle->create_from_config(afe_cfg);
+        }
+        afe_config_free(afe_cfg);
+    }
 
     if (s_afe_data && s_mic_dev) {
         xTaskCreatePinnedToCore(mic_feed_task, "homer_mic", 4096, NULL, 6, NULL, 0);

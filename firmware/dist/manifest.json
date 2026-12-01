@@ -1,9 +1,9 @@
 {
   "name": "Homer ESP32-S3-BOX-3 Satellite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "chipFamily": "ESP32-S3",
   "board": "esp32-s3-box-3",
-  "builtAt": "2026-12-01T11:15:51Z",
+  "builtAt": "2026-12-01T12:52:43Z",
   "available": true,
   "parts": [
     {

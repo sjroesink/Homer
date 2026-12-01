@@ -75,6 +75,7 @@ function uint8ToBinaryString(bytes: Uint8Array): string {
 export interface WebSerialPortLike {
   open(options: { baudRate: number }): Promise<void>;
   close(): Promise<void>;
+  setSignals?(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void>;
   readable: ReadableStream<Uint8Array> | null;
   writable: WritableStream<Uint8Array> | null;
 }
@@ -171,6 +172,63 @@ export async function flashEsp32Box3(params: {
   }
 }
 
+export async function readSerialLogs(params: {
+  port: WebSerialPortLike;
+  onLog: (line: string) => void;
+  durationMs?: number;
+}): Promise<void> {
+  const { port, onLog, durationMs = 5000 } = params;
+  await port.open({ baudRate: 115200 });
+  if (port.setSignals) {
+    try {
+      await port.setSignals({ dataTerminalReady: true, requestToSend: false });
+    } catch {
+      // ignore
+    }
+  }
+  const decoder = new TextDecoder();
+  const reader = port.readable?.getReader();
+  if (!reader) {
+    await port.close();
+    return;
+  }
+
+  let buffer = "";
+  const deadline = Date.now() + durationMs;
+  try {
+    onLog(`Reading USB serial logs for ${Math.round(durationMs / 1000)}s (press Reset on BOX-3 to see boot output)...`);
+    while (Date.now() < deadline) {
+      const remaining = Math.max(50, deadline - Date.now());
+      const res = await Promise.race([
+        reader.read(),
+        new Promise<{ value: undefined; done: true }>((resolve) =>
+          setTimeout(() => resolve({ value: undefined, done: true }), remaining)
+        )
+      ]);
+      if (res.done || !res.value) break;
+      buffer += decoder.decode(res.value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const l of lines) {
+        if (l.trim()) onLog(`[BOX-3] ${l.trim()}`);
+      }
+    }
+    if (buffer.trim()) onLog(`[BOX-3] ${buffer.trim()}`);
+  } finally {
+    try {
+      await reader.cancel();
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+    try {
+      await port.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export async function provisionOverSerial(params: {
   port: WebSerialPortLike;
   payload: SerialProvisionPayload;
@@ -181,6 +239,13 @@ export async function provisionOverSerial(params: {
   const line = encodeSerialProvisionLine(payload);
 
   await port.open({ baudRate: 115200 });
+  if (port.setSignals) {
+    try {
+      await port.setSignals({ dataTerminalReady: true, requestToSend: false });
+    } catch {
+      // Some serial bridges do not support setSignals
+    }
+  }
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
