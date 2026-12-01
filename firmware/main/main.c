@@ -20,9 +20,8 @@ void app_main(void)
     ESP_ERROR_CHECK(homer_config_init(&cfg));
 
     homer_ui_init(homer_audio_trigger_manual_turn, homer_audio_set_muted);
-    homer_audio_init();
-    homer_net_init(homer_audio_play_pcm, homer_audio_play_chime);
     homer_serial_provisioning_start(on_config_updated);
-
+    homer_net_init(homer_audio_play_pcm, homer_audio_play_chime);
     homer_net_apply_config(&cfg);
+    homer_audio_init();
 }

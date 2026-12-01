@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define HOMER_FW_VERSION "0.1.1"
+#define HOMER_FW_VERSION "0.1.2"
 
 typedef struct {
     char wifi_ssid[64];

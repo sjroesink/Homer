@@ -213,8 +213,12 @@ void homer_audio_init(void)
         .bits_per_sample = 16,
     };
     if (s_mic_dev) {
-        esp_codec_dev_set_in_gain(s_mic_dev, 30.0f);
-        esp_codec_dev_open(s_mic_dev, &fs_mic);
+        if (esp_codec_dev_open(s_mic_dev, &fs_mic) == ESP_OK) {
+            esp_codec_dev_set_in_gain(s_mic_dev, 24.0f);
+        } else {
+            ESP_LOGW(TAG, "Failed to open mic codec");
+            s_mic_dev = NULL;
+        }
     }
 
     esp_codec_dev_sample_info_t fs_spk = {
@@ -223,8 +227,12 @@ void homer_audio_init(void)
         .bits_per_sample = 16,
     };
     if (s_spk_dev) {
-        esp_codec_dev_set_out_vol(s_spk_dev, 75);
-        esp_codec_dev_open(s_spk_dev, &fs_spk);
+        if (esp_codec_dev_open(s_spk_dev, &fs_spk) == ESP_OK) {
+            esp_codec_dev_set_out_vol(s_spk_dev, 75);
+        } else {
+            ESP_LOGW(TAG, "Failed to open speaker codec");
+            s_spk_dev = NULL;
+        }
     }
 
     srmodel_list_t *models = esp_srmodel_init("model");
@@ -244,8 +252,8 @@ void homer_audio_init(void)
     }
 
     if (s_afe_data && s_mic_dev) {
-        xTaskCreatePinnedToCore(mic_feed_task, "homer_mic", 4096, NULL, 6, NULL, 0);
-        xTaskCreatePinnedToCore(afe_fetch_task, "homer_afe", 6144, NULL, 5, NULL, 1);
+        xTaskCreatePinnedToCore(mic_feed_task, "homer_mic", 6144, NULL, 6, NULL, 0);
+        xTaskCreatePinnedToCore(afe_fetch_task, "homer_afe", 8192, NULL, 5, NULL, 1);
         ESP_LOGI(TAG, "Audio front-end and WakeNet initialized");
     } else {
         ESP_LOGE(TAG, "Failed to initialize AFE or microphone codec");

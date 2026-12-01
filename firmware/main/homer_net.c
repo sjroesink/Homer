@@ -8,11 +8,14 @@
 #include "esp_netif.h"
 #include "esp_websocket_client.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "homer_ui.h"
 
 static const char *TAG = "homer_net";
 
 static esp_websocket_client_handle_t s_ws = NULL;
+static bool s_wifi_should_connect = false;
 static bool s_wifi_connected = false;
 static bool s_ws_connected = false;
 static homer_net_pcm_rx_cb_t s_on_tts_pcm = NULL;
@@ -165,12 +168,17 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 {
     (void)arg;
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (s_wifi_should_connect) {
+            esp_wifi_connect();
+        }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         s_wifi_connected = false;
         s_ws_connected = false;
         homer_ui_set_connection_status(false, false);
-        esp_wifi_connect();
+        if (s_wifi_should_connect) {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            esp_wifi_connect();
+        }
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         char ip_str[20];
@@ -203,6 +211,7 @@ void homer_net_init(homer_net_pcm_rx_cb_t on_tts_pcm, homer_net_chime_cb_t on_ch
 void homer_net_apply_config(const homer_config_t *cfg)
 {
     if (!cfg || !cfg->configured) {
+        s_wifi_should_connect = false;
         homer_ui_set_state(HOMER_UI_DISCONNECTED, "Provision via USB", "Open Homer Web UI", 0);
         return;
     }
@@ -212,6 +221,7 @@ void homer_net_apply_config(const homer_config_t *cfg)
     strncpy((char *)wifi_cfg.sta.password, cfg->wifi_pass, sizeof(wifi_cfg.sta.password) - 1);
     wifi_cfg.sta.threshold.authmode = strlen(cfg->wifi_pass) > 0 ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
 
+    s_wifi_should_connect = true;
     esp_wifi_disconnect();
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
     esp_wifi_connect();
