@@ -53,7 +53,6 @@ export const ACTION_CRITERIA: Record<DecisionAction, string> = {
 };
 
 export const LEVEL_SCALE: string[] = [
-  "0 - Off / Minimum / 0%",
   "1 - Very low / 10%",
   "2 - Low / 20%",
   "3 - Dim / 30%",

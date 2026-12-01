@@ -34,7 +34,7 @@ describe("DecisionRouter", () => {
     expect(q.targetCriteria.none).toBeTruthy();
     expect(q.targetCriteria["light.woonkamer_staande_lamp"]).toContain("Staande lamp");
     expect(Object.keys(q.actionCriteria)).toContain("set_level");
-    expect(q.levelScale.length).toBe(11);
+    expect(q.levelScale.length).toBe(10);
   });
 
   it("returns ok for high-confidence control and status queries", async () => {

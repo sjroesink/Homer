@@ -165,7 +165,14 @@ export function TestConsoleView({ traces, onNewTrace }: TestConsoleViewProps) {
                       {t.targetId ?? "none"} ({Math.round(t.confidence * 100)}%)
                     </div>
                   </td>
-                  <td>{t.responseText}</td>
+                  <td>
+                    <div>{t.responseText}</div>
+                    {t.errorMessage && (
+                      <div className="mono" style={{ color: "#fca5a5", fontSize: "0.75rem" }}>
+                        {t.errorMessage}
+                      </div>
+                    )}
+                  </td>
                   <td className="mono">
                     {t.latency.sttMs} / {t.latency.decisionMs} / {t.latency.haMs} /{" "}
                     {t.latency.ttsMs} ms
