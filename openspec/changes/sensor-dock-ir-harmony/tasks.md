@@ -25,10 +25,10 @@
 
 ## 5. ESP32-S3-BOX-3 Sensor Dock & Universal IR Firmware (`firmware/`)
 
-- [ ] 5.1 Implement `firmware/main/homer_dock.h` and `firmware/main/homer_dock.c` to safely probe the Sensor Dock I2C bus (`GPIO 41` SDA / `GPIO 40` SCL) without conflicting with BSP I2C handles, detect `AHT30` (`0x38`) and `AT581X` (`0x28`), monitor radar presence on `GPIO 21` to wake the display from ambient dim mode, and sample AHT30 temp/humidity every 30s; verify clean ESP-IDF compilation.
-- [ ] 5.2 Implement `firmware/main/homer_ir.h` and `firmware/main/homer_ir.c` using ESP-IDF v5 `driver/rmt_tx.h` (`GPIO 39`, dynamic carrier frequency) for `ir_send` and lazy `driver/rmt_rx.h` (`GPIO 38`, 10s timeout) for `ir_learn_start`, wired into `homer_net.c`, `homer_ui.c` (`homer_ui_wake_display()` + local temp fallback), `main.c`, and `CMakeLists.txt`; bump firmware version to `0.3.0` and verify clean compile via GitHub Actions / Docker IDF build.
+- [x] 5.1 Implement `firmware/main/homer_dock.h` and `firmware/main/homer_dock.c` to safely probe the Sensor Dock I2C bus (`GPIO 41` SDA / `GPIO 40` SCL) without conflicting with BSP I2C handles, detect `AHT30` (`0x38`) and `AT581X` (`0x28`), monitor radar presence on `GPIO 21` to wake the display from ambient dim mode, and sample AHT30 temp/humidity every 30s; verify clean ESP-IDF compilation.
+- [x] 5.2 Implement `firmware/main/homer_ir.h` and `firmware/main/homer_ir.c` using ESP-IDF v5 `driver/rmt_tx.h` (`GPIO 39`, dynamic carrier frequency) for `ir_send` and lazy `driver/rmt_rx.h` (`GPIO 38`, 10s timeout) for `ir_learn_start`, wired into `homer_net.c`, `homer_ui.c` (`homer_ui_wake_display()` + local temp fallback), `main.c`, and `CMakeLists.txt`; bump firmware version to `0.3.0` and verify clean compile via GitHub Actions / Docker IDF build.
 
 ## 6. End-to-End Verification & Deployment
 
-- [ ] 6.1 Run full monorepo checks (`pnpm --filter @homer/shared build && pnpm -r typecheck && pnpm -r test && pnpm -r build`) and verify the firmware + Docker image build succeeds cleanly in CI.
+- [x] 6.1 Run full monorepo checks (`pnpm --filter @homer/shared build && pnpm -r typecheck && pnpm -r test && pnpm -r build`) and verify the firmware + Docker image build succeeds cleanly in CI.
 - [ ] 6.2 Verify on real `ESP32-S3-BOX-3` + `SENSOR` dock hardware: boot detects `dock: "sensor"` with zero SRAM/I2C errors, radar wakes dimmed screen, AHT30 reports room climate, importing a TV from Logitech Harmony Archive blasts working IR via voice, Quick Tile, and Home Assistant.
