@@ -15,9 +15,27 @@
 
 static const char *TAG = "homer_ir";
 
+#define IR_CTRL_GPIO      GPIO_NUM_44 // Active-LOW IR TX enable MOSFET on BOX-3 Sensor Dock
 #define IR_TX_GPIO        GPIO_NUM_39
 #define IR_RX_GPIO        GPIO_NUM_38
 #define IR_RESOLUTION_HZ  1000000 // 1 MHz = 1 us per tick
+
+static bool s_ir_ctrl_ready = false;
+
+static void ensure_ir_ctrl_enabled(void)
+{
+    if (s_ir_ctrl_ready) return;
+    gpio_config_t io_conf = {
+        .pin_bit_mask = 1ULL << IR_CTRL_GPIO,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io_conf);
+    gpio_set_level(IR_CTRL_GPIO, 0); // Enable IR TX driver on Sensor Dock
+    s_ir_ctrl_ready = true;
+}
 
 static SemaphoreHandle_t s_tx_mutex = NULL;
 static rmt_channel_handle_t s_tx_chan = NULL;
@@ -34,6 +52,7 @@ static esp_err_t ensure_tx_initialized(uint32_t carrier_hz)
     }
 
     if (!s_tx_chan) {
+        ensure_ir_ctrl_enabled();
         rmt_tx_channel_config_t tx_cfg = {
             .clk_src = RMT_CLK_SRC_DEFAULT,
             .gpio_num = IR_TX_GPIO,

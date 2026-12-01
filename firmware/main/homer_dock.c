@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <string.h>
+#include "bsp/esp-box-3.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
@@ -13,7 +14,13 @@
 
 static const char *TAG = "homer_dock";
 
+// In esp-box-3 BSP, BSP_I2C_NUM defaults to 1 (internal bus GPIO 8/18),
+// so the Sensor Dock / PMOD1 I2C bus (GPIO 41/40) is the OTHER I2C peripheral!
+#if BSP_I2C_NUM == 1
+#define DOCK_I2C_PORT      I2C_NUM_0
+#else
 #define DOCK_I2C_PORT      I2C_NUM_1
+#endif
 #define DOCK_I2C_SDA_GPIO  GPIO_NUM_41
 #define DOCK_I2C_SCL_GPIO  GPIO_NUM_40
 #define DOCK_RADAR_GPIO    GPIO_NUM_21
@@ -168,7 +175,7 @@ void homer_dock_init(void)
         gpio_config_t radar_gpio = {
             .pin_bit_mask = 1ULL << DOCK_RADAR_GPIO,
             .mode = GPIO_MODE_INPUT,
-            .pull_up_en = GPIO_PULLUP_DISABLE,
+            .pull_up_en = GPIO_PULLUP_ENABLE,
             .pull_down_en = GPIO_PULLDOWN_DISABLE,
             .intr_type = GPIO_INTR_DISABLE,
         };

@@ -399,6 +399,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         ESP_LOGI(TAG, "Got IP: %s", ip_str);
         s_wifi_connected = true;
         homer_ui_set_connection_status(true, s_ws_connected);
+        homer_ui_set_state(HOMER_UI_IDLE, "Connecting Bridge", ip_str, 0);
         homer_serial_emit_status("wifi_connected", "Wi-Fi connected", ip_str);
         start_websocket_client();
     }
