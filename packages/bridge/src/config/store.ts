@@ -173,6 +173,14 @@ export class ConfigStore {
       entities: structuredClone(c.entities),
       wakeWord: structuredClone(c.wakeWord),
       dashboard: structuredClone(c.dashboard),
+      mqtt: {
+        enabled: c.mqtt.enabled,
+        url: c.mqtt.url,
+        username: c.mqtt.username,
+        password: maskSecret(c.mqtt.password),
+        discoveryPrefix: c.mqtt.discoveryPrefix
+      },
+      satelliteOverrides: structuredClone(c.satelliteOverrides),
       satelliteAuthToken: maskSecret(c.satelliteAuthToken)
     };
   }

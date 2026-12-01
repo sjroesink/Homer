@@ -16,6 +16,7 @@
     "@fastify/websocket": "^11.1.0",
     "@homer/shared": "workspace:*",
     "fastify": "^5.2.2",
+    "mqtt": "^5.17.0",
     "ws": "^8.18.1",
     "zod": "^3.24.2"
   },

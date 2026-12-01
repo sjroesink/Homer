@@ -12,6 +12,11 @@ import {
   FirmwareManifestSchema,
   HOMER_VERSION,
   HealthResponse,
+  IrDeviceCreateRequestSchema,
+  IrDeviceUpdateRequestSchema,
+  IrLearnRequestSchema,
+  IrRawSendRequestSchema,
+  IrSendRequestSchema,
   TestCommandRequestSchema,
   WakeWordActivateRequestSchema,
   WakeWordListResponse,
@@ -22,6 +27,10 @@ import { ConfigStore, DeepPartial } from "./config/store.js";
 import { createDefaultDecisionProviders } from "./decision/providers/index.js";
 import { DecisionRouter } from "./decision/router.js";
 import { HomeAssistantClient } from "./ha/client.js";
+import { HarmonyArchiveClient } from "./ir/harmony-client.js";
+import { IrExecutionService } from "./ir/service.js";
+import { IrDeviceStore } from "./ir/store.js";
+import { MqttDiscoveryBridge } from "./mqtt/bridge.js";
 import { ActiveWakeWordPush, SatelliteHub } from "./satellite-hub.js";
 import { DeepgramStreamingSttProvider, MultipartWhisperSttProvider } from "./voice/cloud-stt.js";
 import { NoneTtsProvider, OpenAiTtsProvider } from "./voice/cloud-tts.js";
@@ -60,13 +69,20 @@ export async function createHomerServer(
   await app.register(websocket);
 
   const configStore = opts.configStore ?? new ConfigStore();
+  const dataDir = path.dirname(configStore.getConfigPath());
   const wakeWordStore = new WakeWordStore({
     builtinDir:
       opts.builtinWakeWordsDir ??
       process.env.HOMER_WAKEWORDS_DIR ??
       path.resolve(process.cwd(), "packages/bridge/wakewords"),
-    customDir: path.join(path.dirname(configStore.getConfigPath()), "wakewords")
+    customDir: path.join(dataDir, "wakewords")
   });
+  const irStore = new IrDeviceStore(path.join(dataDir, "ir-devices.json"));
+  const harmonyClient = new HarmonyArchiveClient({
+    cacheDir: path.join(dataDir, "harmony-cache")
+  });
+  let irService: IrExecutionService;
+  let mqttBridge: MqttDiscoveryBridge;
 
   const getActiveWakeWordPush = (): ActiveWakeWordPush | null => {
     const wwCfg = configStore.getConfig().wakeWord;
@@ -146,6 +162,13 @@ export async function createHomerServer(
     if (tempEntity && Number.isFinite(Number(tempEntity.state))) {
       const val = Math.round(Number(tempEntity.state) * 10) / 10;
       tempText = `${val.toFixed(1)}°C`;
+    } else {
+      const dockTemp = satelliteHub
+        .listSatellites()
+        .find((s) => typeof s.temperatureC === "number")?.temperatureC;
+      if (typeof dockTemp === "number") {
+        tempText = `${dockTemp.toFixed(1)}°C`;
+      }
     }
 
     const activeWw = getActiveWakeWordPush();
@@ -154,6 +177,15 @@ export async function createHomerServer(
     const tiles: DashboardTileState[] = [];
     if (cfg.dashboard.tiles.length > 0) {
       for (const t of cfg.dashboard.tiles.slice(0, 4)) {
+        if (t.entityId.startsWith("ir:")) {
+          tiles.push({
+            label: t.label.slice(0, 20),
+            entityId: t.entityId,
+            state: "IR",
+            active: false
+          });
+          continue;
+        }
         const st = haClient.getEntityState(t.entityId);
         const stateStr = st?.state ?? "unknown";
         tiles.push({
@@ -209,9 +241,11 @@ export async function createHomerServer(
       version: HOMER_VERSION,
       runtimeMode: configStore.getRuntimeMode(),
       haConnected: haClient.isConnected(),
-      exposedTargetsCount: haClient.getExposedTargets().length,
+      exposedTargetsCount:
+        haClient.getExposedTargets().length + (irService ? irService.buildExposedTargets().length : 0),
       maxTargets: cfg.entities.maxTargets,
       connectedSatellites: satelliteHub.listSatellites().length,
+      mqttConnected: mqttBridge ? mqttBridge.isConnected() : false,
       activeDecisionProvider: cfg.decision.activeProvider,
       activeSttProvider: cfg.stt.activeProvider,
       activeTtsProvider: cfg.tts.activeProvider
@@ -254,6 +288,8 @@ export async function createHomerServer(
     decisionRouter,
     sttProviders,
     ttsProviders,
+    getExtraTargets: () => irService.buildExposedTargets(),
+    executeExtraDecision: (decision) => irService.executeDecision(decision),
     onTrace: (trace) => broadcastEvent({ type: "trace", trace }),
     onWarn: (msg) => app.log.warn(msg)
   });
@@ -261,9 +297,20 @@ export async function createHomerServer(
   const satelliteHub = new SatelliteHub({
     pipeline,
     getAuthToken: () => configStore.getConfig().satelliteAuthToken,
+    getForceIrTx: (deviceId) =>
+      Boolean(configStore.getConfig().satelliteOverrides[deviceId]?.forceIrTx),
     getActiveWakeWord: getActiveWakeWordPush,
     getDashboardState: buildDashboardState,
     onTileAction: async (entityId: string) => {
+      if (entityId.startsWith("ir:")) {
+        const parts = entityId.split(":");
+        const irDeviceId = parts[1] ?? "";
+        const irCmd = parts.slice(2).join(":");
+        if (irDeviceId && irCmd) {
+          irService.sendDeviceCommand(irDeviceId, irCmd);
+        }
+        return;
+      }
       const domain = entityId.split(".")[0] ?? "";
       if (!domain) return;
       if (domain === "scene" || domain === "script") {
@@ -280,10 +327,31 @@ export async function createHomerServer(
         await haClient.callService(domain, "toggle", {}, { entity_id: entityId });
       }
     },
+    onSensorTelemetry: (sat) => {
+      mqttBridge?.publishSatelliteTelemetry(sat);
+      scheduleDashboardPush();
+    },
     onSatellitesChange: (satellites) => {
+      for (const sat of satellites) {
+        mqttBridge?.publishSatelliteSensorDiscovery(sat);
+      }
       broadcastEvent({ type: "satellites", satellites });
       broadcastEvent({ type: "health", health: getHealth() });
     }
+  });
+
+  irService = new IrExecutionService(irStore, satelliteHub);
+  mqttBridge = new MqttDiscoveryBridge({
+    getConfig: () => configStore.getConfig().mqtt,
+    listIrDevices: () => irStore.list(),
+    listSatellites: () => satelliteHub.listSatellites(),
+    onIrCommand: (deviceId, commandName) => {
+      irService.sendDeviceCommand(deviceId, commandName);
+    },
+    onStatusChange: () => {
+      broadcastEvent({ type: "health", health: getHealth() });
+    },
+    onWarn: (msg) => app.log.warn(msg)
   });
 
   const clockInterval = setInterval(() => {
@@ -321,6 +389,8 @@ export async function createHomerServer(
       haClient.reconnect();
     }
 
+    satelliteHub.refreshOverrides();
+    mqttBridge.syncConnection();
     broadcastEvent({ type: "health", health: getHealth() });
     satelliteHub.pushDashboardToAll();
     return configStore.getPublicConfig();
@@ -339,6 +409,147 @@ export async function createHomerServer(
   });
 
   app.get("/api/satellites", async () => satelliteHub.listSatellites());
+
+  // --- IR Devices & Logitech Harmony Archive ---
+  app.get<{ Querystring: { q?: string } }>("/api/ir/harmony/manufacturers", async (req, reply) => {
+    try {
+      return await harmonyClient.searchManufacturers(req.query.q ?? "", 40);
+    } catch (err) {
+      return reply.status(502).send({
+        error: err instanceof Error ? err.message : "Failed to fetch Harmony manufacturers"
+      });
+    }
+  });
+
+  app.get<{ Querystring: { manufacturer?: string; q?: string } }>(
+    "/api/ir/harmony/models",
+    async (req, reply) => {
+      if (!req.query.manufacturer?.trim()) {
+        return reply.status(400).send({ error: "manufacturer query parameter is required" });
+      }
+      try {
+        return await harmonyClient.searchModels(req.query.manufacturer, req.query.q ?? "", 50);
+      } catch (err) {
+        return reply.status(502).send({
+          error: err instanceof Error ? err.message : "Failed to fetch Harmony models"
+        });
+      }
+    }
+  );
+
+  app.get<{ Querystring: { manufacturer?: string; file?: string } }>(
+    "/api/ir/harmony/device",
+    async (req, reply) => {
+      if (!req.query.manufacturer?.trim() || !req.query.file?.trim()) {
+        return reply.status(400).send({ error: "manufacturer and file query parameters are required" });
+      }
+      try {
+        return await harmonyClient.getDeviceProfile(req.query.manufacturer, req.query.file);
+      } catch (err) {
+        return reply.status(502).send({
+          error: err instanceof Error ? err.message : "Failed to fetch Harmony device profile"
+        });
+      }
+    }
+  );
+
+  app.get("/api/ir/devices", async () => irStore.list());
+
+  app.post("/api/ir/devices", async (request, reply) => {
+    const parsed = IrDeviceCreateRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+    try {
+      const created = irStore.create(parsed.data);
+      mqttBridge.publishIrDiscovery();
+      broadcastEvent({ type: "health", health: getHealth() });
+      return created;
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : "Failed to create IR device"
+      });
+    }
+  });
+
+  app.put<{ Params: { id: string } }>("/api/ir/devices/:id", async (request, reply) => {
+    const parsed = IrDeviceUpdateRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+    try {
+      const updated = irStore.update(request.params.id, parsed.data);
+      if (!updated) return reply.status(404).send({ error: "IR device not found" });
+      mqttBridge.publishIrDiscovery();
+      broadcastEvent({ type: "health", health: getHealth() });
+      return updated;
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : "Failed to update IR device"
+      });
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/ir/devices/:id", async (request, reply) => {
+    const deleted = irStore.delete(request.params.id);
+    if (!deleted) return reply.status(404).send({ error: "IR device not found" });
+    broadcastEvent({ type: "health", health: getHealth() });
+    return { deleted: true };
+  });
+
+  app.post("/api/ir/send", async (request, reply) => {
+    const parsed = IrSendRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+    try {
+      return irService.sendDeviceCommand(
+        parsed.data.deviceId,
+        parsed.data.command,
+        parsed.data.repeats
+      );
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : "Failed to send IR command"
+      });
+    }
+  });
+
+  app.post("/api/ir/send-raw", async (request, reply) => {
+    const parsed = IrRawSendRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+    try {
+      return irService.sendRawPronto(
+        parsed.data.satelliteId,
+        parsed.data.pronto,
+        parsed.data.repeats
+      );
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : "Failed to send raw IR"
+      });
+    }
+  });
+
+  app.post("/api/ir/learn", async (request, reply) => {
+    const parsed = IrLearnRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+    return irService.learnCommand(parsed.data.satelliteId, parsed.data.timeoutMs);
+  });
 
   app.get("/api/wakewords", async (): Promise<WakeWordListResponse> => {
     const wwCfg = configStore.getConfig().wakeWord;
@@ -520,6 +731,7 @@ export async function createHomerServer(
 
   if (opts.autoConnectHa !== false) {
     haClient.start();
+    mqttBridge.syncConnection();
   }
 
   return {
@@ -534,6 +746,7 @@ export async function createHomerServer(
         clearTimeout(dashboardPushTimer);
         dashboardPushTimer = null;
       }
+      mqttBridge.stop();
       haClient.stop();
       for (const ws of eventClients) {
         try {

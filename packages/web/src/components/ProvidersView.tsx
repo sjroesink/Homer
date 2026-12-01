@@ -57,6 +57,12 @@ export function ProvidersView({ config, onUpdated }: ProvidersViewProps) {
   const [openaiTtsVoice, setOpenaiTtsVoice] = useState("alloy");
   const [openaiTtsKey, setOpenaiTtsKey] = useState("");
 
+  const [mqttEnabled, setMqttEnabled] = useState(false);
+  const [mqttUrl, setMqttUrl] = useState("mqtt://127.0.0.1:1883");
+  const [mqttUsername, setMqttUsername] = useState("");
+  const [mqttPassword, setMqttPassword] = useState("");
+  const [mqttPrefix, setMqttPrefix] = useState("homeassistant");
+
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +97,10 @@ export function ProvidersView({ config, onUpdated }: ProvidersViewProps) {
     setPiperPort(config.tts.wyomingPiper.port);
     setPiperVoice(config.tts.wyomingPiper.voice);
     setOpenaiTtsVoice(config.tts.openaiTts.voice);
+    setMqttEnabled(config.mqtt.enabled);
+    setMqttUrl(config.mqtt.url);
+    setMqttUsername(config.mqtt.username);
+    setMqttPrefix(config.mqtt.discoveryPrefix);
   }, [config]);
 
   if (!config) {
@@ -107,6 +117,13 @@ export function ProvidersView({ config, onUpdated }: ProvidersViewProps) {
         homeAssistant: {
           url: haUrl,
           ...(haToken.trim() ? { token: haToken.trim() } : {})
+        },
+        mqtt: {
+          enabled: mqttEnabled,
+          url: mqttUrl.trim(),
+          username: mqttUsername.trim(),
+          ...(mqttPassword.trim() ? { password: mqttPassword.trim() } : {}),
+          discoveryPrefix: mqttPrefix.trim() || "homeassistant"
         },
         decision: {
           activeProvider: decisionProvider,
@@ -601,6 +618,68 @@ export function ProvidersView({ config, onUpdated }: ProvidersViewProps) {
                 value={haToken}
                 onChange={(e) => setHaToken(e.target.value)}
                 placeholder="eyJhbGciOi..."
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h2>Home Assistant MQTT Auto-Discovery (Optional)</h2>
+        <p className="muted">
+          Automatically exposes saved IR commands as native HA <code className="mono">button.*</code>{" "}
+          entities and Sensor Dock AHT30 temp/humidity + AT581X radar as native HA sensors.
+        </p>
+        <div className="field">
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={mqttEnabled}
+              onChange={(e) => setMqttEnabled(e.target.checked)}
+            />
+            Enable MQTT Auto-Discovery
+          </label>
+        </div>
+        {mqttEnabled && (
+          <div className="grid-2">
+            <div className="field">
+              <label>Broker URL</label>
+              <input
+                type="text"
+                value={mqttUrl}
+                onChange={(e) => setMqttUrl(e.target.value)}
+                placeholder="mqtt://10.0.0.133:1883"
+              />
+            </div>
+            <div className="field">
+              <label>Discovery Prefix</label>
+              <input
+                type="text"
+                value={mqttPrefix}
+                onChange={(e) => setMqttPrefix(e.target.value)}
+                placeholder="homeassistant"
+              />
+            </div>
+            <div className="field">
+              <label>Username</label>
+              <input
+                type="text"
+                value={mqttUsername}
+                onChange={(e) => setMqttUsername(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>
+                Password{" "}
+                {config.mqtt.password.configured
+                  ? `(${config.mqtt.password.masked})`
+                  : "(not set)"}
+              </label>
+              <input
+                type="password"
+                value={mqttPassword}
+                onChange={(e) => setMqttPassword(e.target.value)}
+                placeholder="Leave blank to keep existing"
               />
             </div>
           </div>

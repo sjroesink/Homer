@@ -6,6 +6,7 @@ import {
   DecisionStatusSchema
 } from "./decision.js";
 import { RuntimeModeSchema, SttProviderIdSchema, TtsProviderIdSchema } from "./config.js";
+import { SatelliteCapabilitiesSchema, SatelliteDockTypeSchema } from "./ir.js";
 import { SatelliteUiStateSchema } from "./protocol.js";
 
 export const PipelineLatencySchema = z.object({
@@ -55,6 +56,12 @@ export const SatelliteInfoSchema = z.object({
   connectedAt: z.string(),
   lastSeenAt: z.string(),
   wakeWordId: z.string().optional(),
+  dock: SatelliteDockTypeSchema.default("unknown"),
+  capabilities: SatelliteCapabilitiesSchema.default({}),
+  forceIrTx: z.boolean().default(false),
+  temperatureC: z.number().optional(),
+  humidityPct: z.number().optional(),
+  presence: z.boolean().optional(),
   lastLatencyMs: z.number().nonnegative().optional()
 });
 export type SatelliteInfo = z.infer<typeof SatelliteInfoSchema>;
@@ -92,6 +99,7 @@ export const HealthResponseSchema = z.object({
   exposedTargetsCount: z.number().int().nonnegative(),
   maxTargets: z.number().int().positive(),
   connectedSatellites: z.number().int().nonnegative(),
+  mqttConnected: z.boolean().optional(),
   activeDecisionProvider: DecisionProviderIdSchema,
   activeSttProvider: SttProviderIdSchema,
   activeTtsProvider: TtsProviderIdSchema

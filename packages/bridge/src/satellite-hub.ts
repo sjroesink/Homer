@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { WebSocket } from "ws";
 import {
   BridgeDashboardStateMessage,
@@ -7,6 +8,7 @@ import {
   SatelliteUiState,
   SttProviderId
 } from "@homer/shared";
+import { IrSatelliteTransport } from "./ir/service.js";
 import { VoicePipeline } from "./voice/pipeline.js";
 import { SttSession } from "./voice/types.js";
 
@@ -35,29 +37,108 @@ export interface ActiveWakeWordPush {
   hasOverrides?: boolean;
 }
 
-export class SatelliteHub {
+interface PendingIrLearn {
+  satelliteId: string;
+  resolve: (res: { ok: boolean; carrierHz: number; timingsUs: number[]; reason?: string }) => void;
+  timer: NodeJS.Timeout;
+}
+
+export class SatelliteHub implements IrSatelliteTransport {
   private readonly satellites = new Map<string, ConnectedSatellite>();
+  private readonly pendingLearns = new Map<string, PendingIrLearn>();
   private readonly pipeline: VoicePipeline;
   private readonly getAuthToken: () => string;
+  private readonly getForceIrTx?: (deviceId: string) => boolean;
   private readonly getActiveWakeWord?: () => ActiveWakeWordPush | null;
   private readonly getDashboardState?: () => BridgeDashboardStateMessage;
   private readonly onTileAction?: (entityId: string) => Promise<void>;
+  private readonly onSensorTelemetry?: (sat: SatelliteInfo) => void;
   private readonly onSatellitesChange?: (list: SatelliteInfo[]) => void;
 
   constructor(opts: {
     pipeline: VoicePipeline;
     getAuthToken: () => string;
+    getForceIrTx?: (deviceId: string) => boolean;
     getActiveWakeWord?: () => ActiveWakeWordPush | null;
     getDashboardState?: () => BridgeDashboardStateMessage;
     onTileAction?: (entityId: string) => Promise<void>;
+    onSensorTelemetry?: (sat: SatelliteInfo) => void;
     onSatellitesChange?: (list: SatelliteInfo[]) => void;
   }) {
     this.pipeline = opts.pipeline;
     this.getAuthToken = opts.getAuthToken;
+    this.getForceIrTx = opts.getForceIrTx;
     this.getActiveWakeWord = opts.getActiveWakeWord;
     this.getDashboardState = opts.getDashboardState;
     this.onTileAction = opts.onTileAction;
+    this.onSensorTelemetry = opts.onSensorTelemetry;
     this.onSatellitesChange = opts.onSatellitesChange;
+  }
+
+  public refreshOverrides(): void {
+    for (const sat of this.satellites.values()) {
+      sat.info.forceIrTx = this.getForceIrTx?.(sat.info.deviceId) ?? false;
+    }
+    this.emitChange();
+  }
+
+  public sendIr(
+    satelliteId: string,
+    payload: { carrierHz: number; timingsUs: number[]; repeats: number }
+  ): void {
+    const sat = this.satellites.get(satelliteId);
+    if (!sat || sat.socket.readyState !== WebSocket.OPEN) {
+      throw new Error(`Satellite '${satelliteId}' is not connected`);
+    }
+    if (!sat.info.capabilities.irTx && !sat.info.forceIrTx) {
+      throw new Error(
+        `Satellite '${sat.info.name}' does not report an IR blaster (attach Sensor Dock or enable Force IR Blaster)`
+      );
+    }
+    this.sendJson(sat.socket, {
+      type: "ir_send",
+      carrierHz: payload.carrierHz,
+      timingsUs: payload.timingsUs,
+      repeats: payload.repeats
+    });
+  }
+
+  public learnIr(
+    satelliteId: string,
+    timeoutMs = 10_000
+  ): Promise<{ ok: boolean; carrierHz: number; timingsUs: number[]; reason?: string }> {
+    const sat = this.satellites.get(satelliteId);
+    if (!sat || sat.socket.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({
+        ok: false,
+        carrierHz: 38_000,
+        timingsUs: [],
+        reason: `Satellite '${satelliteId}' is not connected`
+      });
+    }
+    if (!sat.info.capabilities.irRx && !sat.info.forceIrTx) {
+      return Promise.resolve({
+        ok: false,
+        carrierHz: 38_000,
+        timingsUs: [],
+        reason: `Satellite '${sat.info.name}' does not have an IR receiver (Sensor Dock required)`
+      });
+    }
+
+    const requestId = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingLearns.delete(requestId);
+        resolve({ ok: false, carrierHz: 38_000, timingsUs: [], reason: "timeout" });
+      }, timeoutMs + 2500);
+
+      this.pendingLearns.set(requestId, { satelliteId, resolve, timer });
+      this.sendJson(sat.socket, {
+        type: "ir_learn_start",
+        requestId,
+        timeoutMs
+      });
+    });
   }
 
   public pushWakeWordToAll(ww: ActiveWakeWordPush): void {
@@ -149,6 +230,15 @@ export class SatelliteHub {
         }
 
         const supportsWakeWordOta = Boolean(msg.wakeWordSha256);
+        const dock = msg.dock ?? "unknown";
+        const capabilities = {
+          irTx: msg.capabilities?.irTx ?? false,
+          irRx: msg.capabilities?.irRx ?? false,
+          radar: msg.capabilities?.radar ?? false,
+          tempHumidity: msg.capabilities?.tempHumidity ?? false
+        };
+        const forceIrTx = this.getForceIrTx?.(msg.deviceId) ?? false;
+
         this.satellites.set(deviceId, {
           socket,
           activeTurn: null,
@@ -163,7 +253,10 @@ export class SatelliteHub {
             uiState: "idle",
             connectedAt: now,
             lastSeenAt: now,
-            wakeWordId: msg.wakeWordId
+            wakeWordId: msg.wakeWordId,
+            dock,
+            capabilities,
+            forceIrTx
           }
         });
 
@@ -200,6 +293,35 @@ export class SatelliteHub {
 
       if (msg.type === "tile_action") {
         void this.handleTileAction(sat, msg.entityId);
+        return;
+      }
+
+      if (msg.type === "sensor_telemetry") {
+        if (typeof msg.temperatureC === "number") sat.info.temperatureC = msg.temperatureC;
+        if (typeof msg.humidityPct === "number") sat.info.humidityPct = msg.humidityPct;
+        if (typeof msg.presence === "boolean") sat.info.presence = msg.presence;
+        this.onSensorTelemetry?.({ ...sat.info });
+        this.emitChange();
+        return;
+      }
+
+      if (msg.type === "ir_learned") {
+        const key = msg.requestId
+          ? msg.requestId
+          : [...this.pendingLearns.entries()].find(([, v]) => v.satelliteId === sat.info.deviceId)?.[0];
+        if (key) {
+          const pending = this.pendingLearns.get(key);
+          if (pending) {
+            clearTimeout(pending.timer);
+            this.pendingLearns.delete(key);
+            pending.resolve({
+              ok: msg.ok,
+              carrierHz: msg.carrierHz,
+              timingsUs: msg.timingsUs,
+              reason: msg.reason
+            });
+          }
+        }
         return;
       }
 

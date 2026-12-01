@@ -47,7 +47,10 @@ export const ACTION_CRITERIA: Record<DecisionAction, string> = {
   set_temperature: "Set thermostat or climate target temperature",
   open: "Open a cover, blind, curtain, or unlock a lock",
   close: "Close a cover, blind, curtain, or lock a lock",
-  activate: "Activate a scene or run a script",
+  activate: "Activate a scene, run a script, or trigger a specific IR command",
+  volume_up: "Increase volume on a TV, soundbar, receiver, or media player",
+  volume_down: "Decrease volume on a TV, soundbar, receiver, or media player",
+  mute: "Mute or unmute audio on a TV, soundbar, receiver, or media player",
   query_state: "Check or report the current state, temperature, or open/closed status",
   none: "No Home Assistant action requested"
 };

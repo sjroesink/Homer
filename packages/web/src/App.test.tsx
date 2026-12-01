@@ -89,6 +89,14 @@ describe("Homer Web UI components", () => {
             temperatureEntityId: "",
             tiles: []
           },
+          mqtt: {
+            enabled: false,
+            url: "mqtt://127.0.0.1:1883",
+            username: "",
+            password: { configured: false, masked: "" },
+            discoveryPrefix: "homeassistant"
+          },
+          satelliteOverrides: {},
           satelliteAuthToken: { configured: false, masked: "" }
         }}
       />

@@ -1,6 +1,10 @@
 import {
   FirmwareManifest,
+  HarmonyDeviceProfile,
   HealthResponse,
+  IrDevice,
+  IrDeviceCreateRequest,
+  IrDeviceUpdateRequest,
   PipelineTrace,
   PublicHomerConfig,
   SatelliteInfo,
@@ -11,6 +15,18 @@ import {
   WakeWordUploadRequest,
   WebEventMessage
 } from "@homer/shared";
+
+export interface HarmonyManufacturer {
+  name: string;
+  slug: string;
+  count: number;
+}
+
+export interface HarmonyModel {
+  model: string;
+  file: string;
+  id?: number;
+}
 
 export interface HaEntityInventoryItem {
   id: string;
@@ -85,6 +101,54 @@ export const homerApi = {
     fetchJson<{ deleted: boolean }>(`api/wakewords/${encodeURIComponent(id)}`, {
       method: "DELETE"
     }),
+  searchHarmonyManufacturers: (q: string) =>
+    fetchJson<HarmonyManufacturer[]>(
+      `api/ir/harmony/manufacturers?q=${encodeURIComponent(q)}`
+    ),
+  searchHarmonyModels: (manufacturer: string, q: string) =>
+    fetchJson<HarmonyModel[]>(
+      `api/ir/harmony/models?manufacturer=${encodeURIComponent(manufacturer)}&q=${encodeURIComponent(q)}`
+    ),
+  getHarmonyDevice: (manufacturer: string, file: string) =>
+    fetchJson<HarmonyDeviceProfile>(
+      `api/ir/harmony/device?manufacturer=${encodeURIComponent(manufacturer)}&file=${encodeURIComponent(file)}`
+    ),
+  getIrDevices: () => fetchJson<IrDevice[]>("api/ir/devices"),
+  createIrDevice: (req: IrDeviceCreateRequest) =>
+    fetchJson<IrDevice>("api/ir/devices", {
+      method: "POST",
+      body: JSON.stringify(req)
+    }),
+  updateIrDevice: (id: string, patch: IrDeviceUpdateRequest) =>
+    fetchJson<IrDevice>(`api/ir/devices/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(patch)
+    }),
+  deleteIrDevice: (id: string) =>
+    fetchJson<{ deleted: boolean }>(`api/ir/devices/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    }),
+  sendIrCommand: (deviceId: string, command: string, repeats?: number) =>
+    fetchJson<{ ok: boolean; latencyMs: number }>("api/ir/send", {
+      method: "POST",
+      body: JSON.stringify({ deviceId, command, ...(repeats ? { repeats } : {}) })
+    }),
+  sendRawIr: (satelliteId: string, pronto: string, repeats = 1) =>
+    fetchJson<{ ok: boolean; carrierHz: number; pulses: number; latencyMs: number }>(
+      "api/ir/send-raw",
+      {
+        method: "POST",
+        body: JSON.stringify({ satelliteId, pronto, repeats })
+      }
+    ),
+  learnIrCommand: (satelliteId: string, timeoutMs = 10_000) =>
+    fetchJson<{ ok: boolean; pronto?: string; carrierHz?: number; pulses?: number; reason?: string }>(
+      "api/ir/learn",
+      {
+        method: "POST",
+        body: JSON.stringify({ satelliteId, timeoutMs })
+      }
+    ),
   getTraces: () => fetchJson<PipelineTrace[]>("api/traces"),
   getFirmwareManifest: () => fetchJson<FirmwareManifest>("api/firmware/manifest"),
   testCommand: (req: TestCommandRequest) =>

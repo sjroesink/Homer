@@ -27,6 +27,9 @@ export const DecisionActionSchema = z.enum([
   "open",
   "close",
   "activate",
+  "volume_up",
+  "volume_down",
+  "mute",
   "query_state",
   "none"
 ]);

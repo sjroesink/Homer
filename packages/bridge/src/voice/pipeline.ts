@@ -50,6 +50,10 @@ export interface VoicePipelineOptions {
   decisionRouter: DecisionRouter;
   sttProviders: SttProvider[];
   ttsProviders: TtsProvider[];
+  getExtraTargets?: () => ExposedTarget[];
+  executeExtraDecision?: (
+    decision: Parameters<import("../ha/client.js").HomeAssistantClient["executeDecision"]>[0]
+  ) => { executed: boolean; latencyMs: number };
   maxTraces?: number;
   onTrace?: (trace: PipelineTrace) => void;
   onWarn?: (message: string) => void;
@@ -98,7 +102,10 @@ export class VoicePipeline {
     const cfg = this.opts.getConfig();
     const sttMs = params.sttMs ?? 0;
     const dryRun = params.dryRun ?? false;
-    const targets = this.opts.ha.getExposedTargets();
+    const haTargets = this.opts.ha.getExposedTargets();
+    const extraTargets = this.opts.getExtraTargets?.() ?? [];
+    const maxTargets = Math.min(254, cfg.entities.maxTargets);
+    const targets = [...extraTargets, ...haTargets].slice(0, maxTargets);
 
     const decision = await this.opts.decisionRouter.evaluate(
       {
@@ -125,7 +132,12 @@ export class VoicePipeline {
       if (decision.intentType === "control") {
         if (!dryRun) {
           try {
-            const execRes = await this.opts.ha.executeDecision(decision);
+            const isExtra =
+              (decision.targetId?.startsWith("ir.") || decision.targetId?.startsWith("ir_cmd.")) &&
+              Boolean(this.opts.executeExtraDecision);
+            const execRes = isExtra
+              ? this.opts.executeExtraDecision!(decision)
+              : await this.opts.ha.executeDecision(decision);
             haMs = execRes.latencyMs;
             executed = execRes.executed;
           } catch (err) {

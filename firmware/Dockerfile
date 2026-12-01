@@ -21,7 +21,7 @@ RUN . /opt/esp/idf/export.sh \
       $EXTRA_ARGS \
  && BIN_SIZE=$(wc -c < /out/homer-box3-merged.bin | tr -d ' ') \
  && BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ") \
- && printf '{\n  "name": "Homer ESP32-S3-BOX-3 Satellite",\n  "version": "0.2.2",\n  "chipFamily": "ESP32-S3",\n  "board": "esp32-s3-box-3",\n  "builtAt": "%s",\n  "available": true,\n  "parts": [\n    {\n      "path": "homer-box3-merged.bin",\n      "offset": 0,\n      "size": %s\n    }\n  ]\n}\n' "$BUILT_AT" "$BIN_SIZE" > /out/manifest.json
+ && printf '{\n  "name": "Homer ESP32-S3-BOX-3 Satellite",\n  "version": "0.3.0",\n  "chipFamily": "ESP32-S3",\n  "board": "esp32-s3-box-3",\n  "builtAt": "%s",\n  "available": true,\n  "parts": [\n    {\n      "path": "homer-box3-merged.bin",\n      "offset": 0,\n      "size": %s\n    }\n  ]\n}\n' "$BUILT_AT" "$BIN_SIZE" > /out/manifest.json
 
 FROM scratch AS export
 COPY --from=fw-builder /out/ /

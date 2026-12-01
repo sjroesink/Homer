@@ -5,6 +5,8 @@ idf_component_register(
         "homer_ui.c"
         "homer_net.c"
         "homer_audio.c"
+        "homer_dock.c"
+        "homer_ir.c"
         "homer_mww.cpp"
     INCLUDE_DIRS "."
     EMBED_FILES

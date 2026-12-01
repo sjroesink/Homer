@@ -143,6 +143,20 @@ export const DashboardConfigSchema = z.object({
 });
 export type DashboardConfig = z.infer<typeof DashboardConfigSchema>;
 
+export const MqttConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  url: z.string().default("mqtt://127.0.0.1:1883"),
+  username: z.string().default(""),
+  password: z.string().default(""),
+  discoveryPrefix: z.string().default("homeassistant")
+});
+export type MqttConfig = z.infer<typeof MqttConfigSchema>;
+
+export const SatelliteOverrideSchema = z.object({
+  forceIrTx: z.boolean().default(false)
+});
+export type SatelliteOverride = z.infer<typeof SatelliteOverrideSchema>;
+
 export const HomerConfigSchema = z.object({
   language: LanguageSchema.default("nl"),
   homeAssistant: HomeAssistantConfigSchema.default({}),
@@ -152,6 +166,8 @@ export const HomerConfigSchema = z.object({
   entities: EntityExposureConfigSchema.default({}),
   wakeWord: WakeWordConfigSchema.default({}),
   dashboard: DashboardConfigSchema.default({}),
+  mqtt: MqttConfigSchema.default({}),
+  satelliteOverrides: z.record(z.string(), SatelliteOverrideSchema).default({}),
   satelliteAuthToken: z.string().default("")
 });
 export type HomerConfig = z.infer<typeof HomerConfigSchema>;
@@ -235,6 +251,14 @@ export const PublicHomerConfigSchema = z.object({
   entities: EntityExposureConfigSchema,
   wakeWord: WakeWordConfigSchema,
   dashboard: DashboardConfigSchema,
+  mqtt: z.object({
+    enabled: z.boolean(),
+    url: z.string(),
+    username: z.string(),
+    password: RedactedSecretMetaSchema,
+    discoveryPrefix: z.string()
+  }),
+  satelliteOverrides: z.record(z.string(), SatelliteOverrideSchema),
   satelliteAuthToken: RedactedSecretMetaSchema
 });
 export type PublicHomerConfig = z.infer<typeof PublicHomerConfigSchema>;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, LayoutGrid, Mic, MicOff, Save } from "lucide-react";
-import { PublicHomerConfig, QuickTileConfig, SatelliteInfo } from "@homer/shared";
+import { IrDevice, PublicHomerConfig, QuickTileConfig, SatelliteInfo } from "@homer/shared";
 import { HaEntityInventoryItem, homerApi } from "../api/client";
 
 interface SatellitesViewProps {
@@ -23,6 +23,7 @@ const CONTROLLABLE_DOMAINS = new Set([
 
 export function SatellitesView({ satellites, config, onConfigUpdated }: SatellitesViewProps) {
   const [inventory, setInventory] = useState<HaEntityInventoryItem[]>([]);
+  const [irDevices, setIrDevices] = useState<IrDevice[]>([]);
   const [tempEntity, setTempEntity] = useState(config?.dashboard.temperatureEntityId ?? "");
   const [tiles, setTiles] = useState<QuickTileConfig[]>([
     { label: "", entityId: "" },
@@ -37,6 +38,10 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
     void homerApi
       .getEntities()
       .then((res) => setInventory(res.inventory))
+      .catch(() => undefined);
+    void homerApi
+      .getIrDevices()
+      .then(setIrDevices)
       .catch(() => undefined);
   }, []);
 
@@ -55,18 +60,48 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
   );
   const tempSensors = inventory.filter((e) => e.kind === "entity" && e.domain === "sensor");
 
+  const irCommandOptions = irDevices.flatMap((dev) =>
+    dev.commands.map((cmd) => ({
+      value: `ir:${dev.id}:${cmd.name}`,
+      label: `${dev.name}: ${cmd.label || cmd.name}`
+    }))
+  );
+
   const updateTile = (idx: number, patch: Partial<QuickTileConfig>) => {
     setTiles((prev) =>
       prev.map((item, i) => {
         if (i !== idx) return item;
         const merged = { ...item, ...patch };
         if (patch.entityId && !merged.label) {
-          const found = controllableEntities.find((e) => e.id === patch.entityId);
-          if (found) merged.label = found.name.slice(0, 20);
+          const foundHa = controllableEntities.find((e) => e.id === patch.entityId);
+          const foundIr = irCommandOptions.find((o) => o.value === patch.entityId);
+          if (foundHa) merged.label = foundHa.name.slice(0, 20);
+          else if (foundIr) merged.label = foundIr.label.slice(0, 20);
         }
         return merged;
       })
     );
+  };
+
+  const handleToggleForceIr = async (sat: SatelliteInfo) => {
+    if (!config) return;
+    setSaving(true);
+    try {
+      const nextOverrides = {
+        ...config.satelliteOverrides,
+        [sat.deviceId]: { forceIrTx: !sat.forceIrTx }
+      };
+      const updated = await homerApi.updateConfig({ satelliteOverrides: nextOverrides });
+      onConfigUpdated(updated);
+      setNotice({
+        kind: "ok",
+        text: `Updated Force IR Blaster override for ${sat.name}.`
+      });
+    } catch (err) {
+      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -76,10 +111,11 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
       const cleanedTiles = tiles
         .filter((t) => t.entityId.trim().length > 0)
         .map((t) => {
-          const found = controllableEntities.find((e) => e.id === t.entityId);
+          const foundHa = controllableEntities.find((e) => e.id === t.entityId);
+          const foundIr = irCommandOptions.find((o) => o.value === t.entityId);
           return {
             entityId: t.entityId.trim(),
-            label: (t.label.trim() || found?.name || t.entityId).slice(0, 24)
+            label: (t.label.trim() || foundHa?.name || foundIr?.label || t.entityId).slice(0, 24)
           };
         });
       const updated = await homerApi.updateConfig({
@@ -108,7 +144,8 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
       <div className="card">
         <h2>Connected ESP32-S3-BOX-3 Satellites</h2>
         <p className="muted">
-          Devices connected over <code className="mono">/ws/satellite</code> appear here live.
+          Devices connected over <code className="mono">/ws/satellite</code> appear here live with
+          auto-detected Sensor Dock capabilities.
         </p>
 
         {satellites.length === 0 ? (
@@ -141,8 +178,43 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
                   Board: {sat.board} · FW v{sat.firmwareVersion}
                   {sat.wakeWordId ? ` · Wake: ${sat.wakeWordId}` : ""}
                 </div>
+                <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                  <span className={`badge ${sat.dock === "sensor" ? "ok" : ""}`}>
+                    Dock: {sat.dock}
+                  </span>
+                  {(sat.capabilities.irTx || sat.forceIrTx) && (
+                    <span className="badge ok">IR TX{sat.forceIrTx ? " (forced)" : ""}</span>
+                  )}
+                  {sat.capabilities.irRx && <span className="badge ok">IR Learn</span>}
+                  {sat.capabilities.radar && (
+                    <span className={`badge ${sat.presence ? "ok" : ""}`}>
+                      Radar: {sat.presence ? "Present" : "Clear"}
+                    </span>
+                  )}
+                  {typeof sat.temperatureC === "number" && (
+                    <span className="badge">
+                      {sat.temperatureC.toFixed(1)}°C
+                      {typeof sat.humidityPct === "number" ? ` / ${Math.round(sat.humidityPct)}%` : ""}
+                    </span>
+                  )}
+                </div>
+                {!sat.capabilities.irTx && (
+                  <div style={{ marginTop: 8 }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.8rem" }}>
+                      <input
+                        type="checkbox"
+                        checked={sat.forceIrTx}
+                        disabled={saving}
+                        onChange={() => void handleToggleForceIr(sat)}
+                      />
+                      Force IR Blaster enabled (external Pmod LED on GPIO 39)
+                    </label>
+                  </div>
+                )}
                 {typeof sat.lastLatencyMs === "number" && (
-                  <div className="muted mono">Last action latency: {sat.lastLatencyMs} ms</div>
+                  <div className="muted mono" style={{ marginTop: 6 }}>
+                    Last action latency: {sat.lastLatencyMs} ms
+                  </div>
                 )}
               </div>
             ))}
@@ -157,8 +229,7 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
         </h2>
         <p className="muted">
           Page 1 shows the live clock, temperature, and animated Homer eyes (tap anywhere to speak).
-          Swipe left on your BOX-3 for up to 4 instant Home Assistant toggle tiles. Leave empty to
-          auto-fill from your first 4 exposed devices.
+          Swipe left on your BOX-3 for up to 4 instant Home Assistant or IR Remote buttons.
         </p>
 
         {notice && (
@@ -175,7 +246,7 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
             value={tempEntity}
             onChange={(e) => setTempEntity(e.target.value)}
           >
-            <option value="">Auto-detect first °C sensor (prefers woonkamer/living)</option>
+            <option value="">Auto-detect HA °C sensor (falls back to Sensor Dock AHT30)</option>
             {tempSensors.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.id}) — {s.state ?? ""}
@@ -189,17 +260,28 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
             <div key={idx} className="card" style={{ background: "var(--surface-2)", padding: 12 }}>
               <strong style={{ display: "block", marginBottom: 8 }}>Quick Tile #{idx + 1}</strong>
               <div className="field">
-                <label>Home Assistant Entity</label>
+                <label>Home Assistant Entity or IR Command</label>
                 <select
                   value={tile.entityId}
                   onChange={(e) => updateTile(idx, { entityId: e.target.value })}
                 >
                   <option value="">(Unused / Auto)</option>
-                  {controllableEntities.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name} ({e.id})
-                    </option>
-                  ))}
+                  {irCommandOptions.length > 0 && (
+                    <optgroup label="IR Blaster Commands">
+                      {irCommandOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Home Assistant Entities">
+                    {controllableEntities.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.name} ({e.id})
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
@@ -207,7 +289,7 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
                 <input
                   type="text"
                   maxLength={20}
-                  placeholder="e.g. Woonkamer"
+                  placeholder="e.g. TV Power / Woonkamer"
                   value={tile.label}
                   onChange={(e) => updateTile(idx, { label: e.target.value })}
                 />

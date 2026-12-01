@@ -1,6 +1,8 @@
 #include "homer_net.h"
 
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "cJSON.h"
 #include "esp_event.h"
@@ -11,10 +13,13 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "homer_dock.h"
+#include "homer_ir.h"
 #include "homer_mww.h"
 #include "homer_ui.h"
 
 static const char *TAG = "homer_net";
+#define HOMER_TEXT_BUF_SIZE 8192
 
 typedef enum {
     RX_BIN_TTS = 0,
@@ -27,7 +32,7 @@ static bool s_wifi_connected = false;
 static bool s_ws_connected = false;
 static homer_net_pcm_rx_cb_t s_on_tts_pcm = NULL;
 static homer_net_chime_cb_t s_on_chime = NULL;
-static char s_text_buf[1024];
+static char *s_text_buf = NULL;
 static size_t s_text_len = 0;
 static bool s_cur_frame_is_bin = false;
 
@@ -85,6 +90,18 @@ static void send_hello(void)
     cJSON_AddNumberToObject(root, "sampleRate", 16000);
     cJSON_AddStringToObject(root, "wakeWordId", homer_mww_get_active_id());
     cJSON_AddStringToObject(root, "wakeWordSha256", homer_mww_get_active_sha256());
+
+    homer_dock_caps_t dock_caps;
+    homer_dock_get_caps(&dock_caps);
+    cJSON_AddStringToObject(root, "dock", homer_dock_get_type_str());
+    cJSON *caps = cJSON_AddObjectToObject(root, "capabilities");
+    if (caps) {
+        cJSON_AddBoolToObject(caps, "irTx", dock_caps.has_ir_tx);
+        cJSON_AddBoolToObject(caps, "irRx", dock_caps.has_ir_rx);
+        cJSON_AddBoolToObject(caps, "radar", dock_caps.has_radar);
+        cJSON_AddBoolToObject(caps, "tempHumidity", dock_caps.has_temp_humidity);
+    }
+
     if (strlen(cfg.device_token) > 0) {
         cJSON_AddStringToObject(root, "token", cfg.device_token);
     }
@@ -230,6 +247,41 @@ static void handle_ws_json(const char *json_str)
             );
         }
         reset_ww_rx_buffer();
+    } else if (strcmp(type->valuestring, "ir_send") == 0) {
+        cJSON *carrier_j = cJSON_GetObjectItem(root, "carrierHz");
+        cJSON *timings_j = cJSON_GetObjectItem(root, "timingsUs");
+        cJSON *repeats_j = cJSON_GetObjectItem(root, "repeats");
+        uint32_t carrier_hz = cJSON_IsNumber(carrier_j) ? (uint32_t)carrier_j->valuedouble : 38000;
+        int repeats = cJSON_IsNumber(repeats_j) ? (int)repeats_j->valuedouble : 1;
+        if (cJSON_IsArray(timings_j)) {
+            int n = cJSON_GetArraySize(timings_j);
+            if (n >= 2 && n <= 1024) {
+                uint16_t *timings = (uint16_t *)heap_caps_malloc(
+                    (size_t)n * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+                );
+                if (!timings) {
+                    timings = (uint16_t *)malloc((size_t)n * sizeof(uint16_t));
+                }
+                if (timings) {
+                    for (int i = 0; i < n; i++) {
+                        cJSON *item = cJSON_GetArrayItem(timings_j, i);
+                        int val = cJSON_IsNumber(item) ? (int)item->valuedouble : 0;
+                        if (val < 1) val = 1;
+                        if (val > 65000) val = 65000;
+                        timings[i] = (uint16_t)val;
+                    }
+                    homer_ir_send(carrier_hz, timings, (size_t)n, repeats);
+                    free(timings);
+                }
+            }
+        }
+    } else if (strcmp(type->valuestring, "ir_learn_start") == 0) {
+        cJSON *req_j = cJSON_GetObjectItem(root, "requestId");
+        cJSON *to_j = cJSON_GetObjectItem(root, "timeoutMs");
+        const char *req_id = cJSON_IsString(req_j) ? req_j->valuestring : "learn";
+        int timeout_ms = cJSON_IsNumber(to_j) ? (int)to_j->valuedouble : 10000;
+        homer_ui_set_state(HOMER_UI_LISTENING, "IR Leren...", "Richt afstandsbediening", 0);
+        homer_ir_learn_async(req_id, timeout_ms);
     }
 
     cJSON_Delete(root);
@@ -281,13 +333,15 @@ static void ws_event_handler(void *handler_args, esp_event_base_t base, int32_t 
                 if (data->payload_offset == 0) {
                     s_text_len = 0;
                 }
-                if (s_text_len + (size_t)data->data_len < sizeof(s_text_buf)) {
+                if (s_text_buf && s_text_len + (size_t)data->data_len < HOMER_TEXT_BUF_SIZE) {
                     memcpy(s_text_buf + s_text_len, data->data_ptr, (size_t)data->data_len);
                     s_text_len += (size_t)data->data_len;
                     s_text_buf[s_text_len] = '\0';
                 }
                 if (data->payload_offset + data->data_len >= data->payload_len) {
-                    handle_ws_json(s_text_buf);
+                    if (s_text_buf && s_text_len > 0) {
+                        handle_ws_json(s_text_buf);
+                    }
                     s_text_len = 0;
                 }
             }
@@ -354,6 +408,13 @@ void homer_net_init(homer_net_pcm_rx_cb_t on_tts_pcm, homer_net_chime_cb_t on_ch
 {
     s_on_tts_pcm = on_tts_pcm;
     s_on_chime = on_chime;
+
+    if (!s_text_buf) {
+        s_text_buf = (char *)heap_caps_malloc(HOMER_TEXT_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_text_buf) {
+            s_text_buf = (char *)malloc(HOMER_TEXT_BUF_SIZE);
+        }
+    }
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -446,6 +507,57 @@ void homer_net_send_tile_action(int tile_index, const char *entity_id)
     cJSON_AddStringToObject(root, "type", "tile_action");
     cJSON_AddNumberToObject(root, "tileIndex", tile_index);
     cJSON_AddStringToObject(root, "entityId", entity_id);
+    send_json(root);
+    cJSON_Delete(root);
+}
+
+void homer_net_send_sensor_telemetry(bool has_temp, float temp_c, float hum_pct, bool has_pres, bool presence)
+{
+    if (!s_ws_connected) return;
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "type", "sensor_telemetry");
+    if (has_temp) {
+        cJSON_AddNumberToObject(root, "temperatureC", roundf(temp_c * 10.0f) / 10.0);
+        cJSON_AddNumberToObject(root, "humidityPct", roundf(hum_pct * 10.0f) / 10.0);
+    }
+    if (has_pres) {
+        cJSON_AddBoolToObject(root, "presence", presence);
+    }
+    send_json(root);
+    cJSON_Delete(root);
+}
+
+void homer_net_send_ir_learned(
+    const char *request_id,
+    bool ok,
+    uint32_t carrier_hz,
+    const uint16_t *timings,
+    size_t count,
+    const char *reason
+)
+{
+    if (ok) {
+        homer_ui_set_state(HOMER_UI_SUCCESS, "IR Geleerd!", "Code opgeslagen", 0);
+    } else {
+        homer_ui_set_state(HOMER_UI_ERROR, "IR Leren mislukt", reason ? reason : "Timeout", 0);
+    }
+    if (!s_ws_connected) return;
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "type", "ir_learned");
+    if (request_id && request_id[0]) {
+        cJSON_AddStringToObject(root, "requestId", request_id);
+    }
+    cJSON_AddBoolToObject(root, "ok", ok);
+    cJSON_AddNumberToObject(root, "carrierHz", carrier_hz);
+    cJSON *arr = cJSON_AddArrayToObject(root, "timingsUs");
+    if (arr && timings && count > 0) {
+        for (size_t i = 0; i < count; i++) {
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(timings[i]));
+        }
+    }
+    if (reason && reason[0]) {
+        cJSON_AddStringToObject(root, "reason", reason);
+    }
     send_json(root);
     cJSON_Delete(root);
 }

@@ -36,6 +36,12 @@ export function formatControlResponse(
         return { title: targetName, subtitle: "Dicht", spoken: `${targetName} gaat dicht` };
       case "activate":
         return { title: targetName, subtitle: "Geactiveerd", spoken: `${targetName} gestart` };
+      case "volume_up":
+        return { title: targetName, subtitle: "Volume +", spoken: `${targetName} harder` };
+      case "volume_down":
+        return { title: targetName, subtitle: "Volume -", spoken: `${targetName} zachter` };
+      case "mute":
+        return { title: targetName, subtitle: "Mute", spoken: `${targetName} op mute` };
       default:
         return { title: targetName, subtitle: "Uitgevoerd", spoken: "Gedaan" };
     }
@@ -62,6 +68,12 @@ export function formatControlResponse(
       return { title: targetName, subtitle: "Closing", spoken: `Closing ${targetName}` };
     case "activate":
       return { title: targetName, subtitle: "Activated", spoken: `${targetName} activated` };
+    case "volume_up":
+      return { title: targetName, subtitle: "Volume +", spoken: `${targetName} louder` };
+    case "volume_down":
+      return { title: targetName, subtitle: "Volume -", spoken: `${targetName} quieter` };
+    case "mute":
+      return { title: targetName, subtitle: "Muted", spoken: `${targetName} muted` };
     default:
       return { title: targetName, subtitle: "Done", spoken: "Done" };
   }

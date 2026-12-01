@@ -44,6 +44,8 @@ void homer_ui_set_state(homer_ui_state_t state, const char *title, const char *s
 void homer_ui_set_connection_status(bool wifi_ok, bool bridge_ok);
 void homer_ui_update_dashboard(const homer_ui_dashboard_t *dash);
 void homer_ui_set_audio_level(uint8_t level_0_to_100);
+void homer_ui_wake_display(void);
+void homer_ui_set_local_temp(float temp_c);
 
 #ifdef __cplusplus
 }

@@ -63,6 +63,7 @@ static bool s_pending_wifi = false;
 static bool s_pending_bridge = false;
 
 static bool s_dash_dirty = false;
+static char s_local_temp_str[16] = "";
 static homer_ui_dashboard_t s_dash = {
     .time_str = "--:--",
     .date_str = "Homer",
@@ -72,6 +73,7 @@ static homer_ui_dashboard_t s_dash = {
 };
 
 static volatile uint8_t s_audio_level = 0;
+static volatile bool s_wake_req = false;
 
 // Animation & backlight bookkeeping (LVGL thread only)
 static int64_t s_last_activity_us = 0;
@@ -112,10 +114,12 @@ static void on_quick_tile_clicked(lv_event_t *e)
     if (s_ui_mutex && xSemaphoreTake(s_ui_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
         if (s_dash.tiles[idx].present && s_dash.tiles[idx].entity_id[0]) {
             strncpy(entity_id, s_dash.tiles[idx].entity_id, sizeof(entity_id) - 1);
-            // Optimistic toggle feedback on UI
-            s_dash.tiles[idx].active = !s_dash.tiles[idx].active;
-            strncpy(s_dash.tiles[idx].state, s_dash.tiles[idx].active ? "on" : "off", sizeof(s_dash.tiles[idx].state) - 1);
-            s_dash_dirty = true;
+            // Optimistic toggle feedback on UI (skip for stateless IR tiles)
+            if (strncmp(entity_id, "ir:", 3) != 0) {
+                s_dash.tiles[idx].active = !s_dash.tiles[idx].active;
+                strncpy(s_dash.tiles[idx].state, s_dash.tiles[idx].active ? "on" : "off", sizeof(s_dash.tiles[idx].state) - 1);
+                s_dash_dirty = true;
+            }
         }
         xSemaphoreGive(s_ui_mutex);
     }
@@ -175,7 +179,7 @@ static void update_eq_bars(bool visible, uint8_t level)
     }
 }
 
-static void apply_dashboard_widgets(const homer_ui_dashboard_t *d)
+static void apply_dashboard_widgets(const homer_ui_dashboard_t *d, const char *local_temp)
 {
     if (s_clock_label && d->time_str[0]) {
         lv_label_set_text(s_clock_label, d->time_str);
@@ -187,11 +191,12 @@ static void apply_dashboard_widgets(const homer_ui_dashboard_t *d)
         lv_label_set_text(s_date_label, d->date_str);
     }
     if (s_env_label) {
+        const char *temp_str = d->temp_str[0] ? d->temp_str : (local_temp ? local_temp : "");
         char env[48];
-        if (d->temp_str[0] && d->lights_on > 0) {
-            snprintf(env, sizeof(env), "%s  |  %d aan", d->temp_str, d->lights_on);
-        } else if (d->temp_str[0]) {
-            snprintf(env, sizeof(env), "%s", d->temp_str);
+        if (temp_str[0] && d->lights_on > 0) {
+            snprintf(env, sizeof(env), "%s  |  %d aan", temp_str, d->lights_on);
+        } else if (temp_str[0]) {
+            snprintf(env, sizeof(env), "%s", temp_str);
         } else if (d->lights_on > 0) {
             snprintf(env, sizeof(env), "%d lampen aan", d->lights_on);
         } else {
@@ -204,18 +209,27 @@ static void apply_dashboard_widgets(const homer_ui_dashboard_t *d)
         if (!s_tile_btns[i]) continue;
         const homer_ui_tile_t *t = &d->tiles[i];
         if (t->present && t->label[0]) {
+            bool is_ir = (strncmp(t->entity_id, "ir:", 3) == 0);
             lv_label_set_text(s_tile_name_lbls[i], t->label);
-            lv_label_set_text(s_tile_state_lbls[i], t->active ? "AAN" : "UIT");
-            if (t->active) {
-                lv_obj_set_style_bg_color(s_tile_btns[i], lv_color_hex(0x172A45), 0);
-                lv_obj_set_style_border_color(s_tile_btns[i], lv_color_hex(0xF59E0B), 0);
-                lv_obj_set_style_bg_color(s_tile_dots[i], lv_color_hex(0xF59E0B), 0);
-                lv_obj_set_style_text_color(s_tile_state_lbls[i], lv_color_hex(0xFCD34D), 0);
+            if (is_ir) {
+                lv_label_set_text(s_tile_state_lbls[i], "IR");
+                lv_obj_set_style_bg_color(s_tile_btns[i], lv_color_hex(0x0E1F36), 0);
+                lv_obj_set_style_border_color(s_tile_btns[i], lv_color_hex(0x0EA5E9), 0);
+                lv_obj_set_style_bg_color(s_tile_dots[i], lv_color_hex(0x38BDF8), 0);
+                lv_obj_set_style_text_color(s_tile_state_lbls[i], lv_color_hex(0x7DD3FC), 0);
             } else {
-                lv_obj_set_style_bg_color(s_tile_btns[i], lv_color_hex(0x111827), 0);
-                lv_obj_set_style_border_color(s_tile_btns[i], lv_color_hex(0x25324A), 0);
-                lv_obj_set_style_bg_color(s_tile_dots[i], lv_color_hex(0x475569), 0);
-                lv_obj_set_style_text_color(s_tile_state_lbls[i], lv_color_hex(0x64748B), 0);
+                lv_label_set_text(s_tile_state_lbls[i], t->active ? "AAN" : "UIT");
+                if (t->active) {
+                    lv_obj_set_style_bg_color(s_tile_btns[i], lv_color_hex(0x172A45), 0);
+                    lv_obj_set_style_border_color(s_tile_btns[i], lv_color_hex(0xF59E0B), 0);
+                    lv_obj_set_style_bg_color(s_tile_dots[i], lv_color_hex(0xF59E0B), 0);
+                    lv_obj_set_style_text_color(s_tile_state_lbls[i], lv_color_hex(0xFCD34D), 0);
+                } else {
+                    lv_obj_set_style_bg_color(s_tile_btns[i], lv_color_hex(0x111827), 0);
+                    lv_obj_set_style_border_color(s_tile_btns[i], lv_color_hex(0x25324A), 0);
+                    lv_obj_set_style_bg_color(s_tile_dots[i], lv_color_hex(0x475569), 0);
+                    lv_obj_set_style_text_color(s_tile_state_lbls[i], lv_color_hex(0x64748B), 0);
+                }
             }
         } else {
             lv_label_set_text(s_tile_name_lbls[i], i == 0 ? "Stel in via" : (i == 1 ? "Homer Web UI" : "---"));
@@ -247,6 +261,12 @@ static void ui_refresh_timer_cb(lv_timer_t *timer)
 
     bool do_dash = false;
     homer_ui_dashboard_t dash_copy;
+    char local_temp_copy[16] = "";
+
+    if (s_wake_req) {
+        s_wake_req = false;
+        wake_backlight();
+    }
 
     if (xSemaphoreTake(s_ui_mutex, 0) == pdTRUE) {
         if (s_state_dirty) {
@@ -268,6 +288,8 @@ static void ui_refresh_timer_cb(lv_timer_t *timer)
         if (s_dash_dirty) {
             do_dash = true;
             dash_copy = s_dash;
+            strncpy(local_temp_copy, s_local_temp_str, sizeof(local_temp_copy) - 1);
+            local_temp_copy[sizeof(local_temp_copy) - 1] = '\0';
             s_dash_dirty = false;
         }
         xSemaphoreGive(s_ui_mutex);
@@ -321,7 +343,7 @@ static void ui_refresh_timer_cb(lv_timer_t *timer)
     }
 
     if (do_dash) {
-        apply_dashboard_widgets(&dash_copy);
+        apply_dashboard_widgets(&dash_copy, local_temp_copy);
         if (s_cur_state == HOMER_UI_IDLE && dash_copy.wake_word[0]) {
             char prompt[64];
             snprintf(prompt, sizeof(prompt), "Say \"%s\"", dash_copy.wake_word);
@@ -408,7 +430,16 @@ void homer_ui_init(homer_ui_touch_talk_cb_t on_talk, homer_ui_tile_tap_cb_t on_t
     s_last_activity_us = esp_timer_get_time();
     s_state_entered_us = s_last_activity_us;
 
-    lv_display_t *disp = bsp_display_start();
+    bsp_display_cfg_t disp_cfg = {
+        .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
+        .buffer_size = BSP_LCD_H_RES * 40, // 25.6 KB internal DMA buffer (frees ~125 KB SRAM vs full-screen)
+        .double_buffer = false,
+        .flags = {
+            .buff_dma = true,
+            .buff_spiram = false,
+        },
+    };
+    lv_display_t *disp = bsp_display_start_with_config(&disp_cfg);
     if (!disp) {
         ESP_LOGE(TAG, "Failed to start BOX-3 display");
         return;
@@ -677,4 +708,19 @@ void homer_ui_set_audio_level(uint8_t level_0_to_100)
 {
     if (level_0_to_100 > 100) level_0_to_100 = 100;
     s_audio_level = level_0_to_100;
+}
+
+void homer_ui_wake_display(void)
+{
+    s_wake_req = true;
+}
+
+void homer_ui_set_local_temp(float temp_c)
+{
+    if (!s_ui_mutex) return;
+    if (xSemaphoreTake(s_ui_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        snprintf(s_local_temp_str, sizeof(s_local_temp_str), "%.1f C", temp_c);
+        s_dash_dirty = true;
+        xSemaphoreGive(s_ui_mutex);
+    }
 }

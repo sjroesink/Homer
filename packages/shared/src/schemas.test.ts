@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   BridgeOutboundMessageSchema,
+  DecisionActionSchema,
   DecisionRequestSchema,
   DecisionResultSchema,
   FirmwareManifestSchema,
   HomerConfigSchema,
+  IrDeviceSchema,
   SatelliteInboundMessageSchema,
   SerialProvisionPayloadSchema,
   maskSecret
@@ -94,5 +96,46 @@ describe("@homer/shared schemas", () => {
       parts: [{ path: "homer-box3-merged.bin", offset: 0 }]
     });
     expect(manifest.parts).toHaveLength(1);
+  });
+
+  it("validates IR devices, Sensor Dock telemetry, and media decision actions", () => {
+    expect(DecisionActionSchema.parse("volume_up")).toBe("volume_up");
+    expect(DecisionActionSchema.parse("volume_down")).toBe("volume_down");
+    expect(DecisionActionSchema.parse("mute")).toBe("mute");
+
+    const dev = IrDeviceSchema.parse({
+      id: "woonkamer_tv",
+      name: "Woonkamer TV",
+      area: "Woonkamer",
+      category: "tv",
+      manufacturer: "Samsung",
+      model: "1000P",
+      satelliteId: "box3-cb8d00",
+      commands: [
+        {
+          name: "PowerToggle",
+          pronto: "0000 006D 0002 0000 00AB 00AA 0013 0038"
+        }
+      ],
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z"
+    });
+    expect(dev.volumeStepRepeats).toBe(3);
+
+    const telem = SatelliteInboundMessageSchema.parse({
+      type: "sensor_telemetry",
+      temperatureC: 21.4,
+      humidityPct: 48.2,
+      presence: true
+    });
+    expect(telem.type).toBe("sensor_telemetry");
+
+    const irSend = BridgeOutboundMessageSchema.parse({
+      type: "ir_send",
+      carrierHz: 38000,
+      timingsUs: [4500, 4450, 560, 1690],
+      repeats: 2
+    });
+    expect(irSend.type).toBe("ir_send");
   });
 });

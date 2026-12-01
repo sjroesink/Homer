@@ -21,6 +21,15 @@ bool homer_net_send_audio(const int16_t *pcm, size_t samples);
 bool homer_net_send_eos(const char *turn_id, const char *reason);
 void homer_net_send_mute_state(bool muted);
 void homer_net_send_tile_action(int tile_index, const char *entity_id);
+void homer_net_send_sensor_telemetry(bool has_temp, float temp_c, float hum_pct, bool has_pres, bool presence);
+void homer_net_send_ir_learned(
+    const char *request_id,
+    bool ok,
+    uint32_t carrier_hz,
+    const uint16_t *timings,
+    size_t count,
+    const char *reason
+);
 
 #ifdef __cplusplus
 }

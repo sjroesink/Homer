@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SatelliteCapabilitiesSchema, SatelliteDockTypeSchema } from "./ir.js";
 
 export const SatelliteUiStateSchema = z.enum([
   "idle",
@@ -20,6 +21,8 @@ export const SatelliteHelloMessageSchema = z.object({
   sampleRate: z.number().int().default(16000),
   wakeWordId: z.string().optional(),
   wakeWordSha256: z.string().optional(),
+  dock: SatelliteDockTypeSchema.optional(),
+  capabilities: SatelliteCapabilitiesSchema.optional(),
   token: z.string().optional()
 });
 
@@ -47,6 +50,22 @@ export const SatelliteTileActionMessageSchema = z.object({
   entityId: z.string().min(1)
 });
 
+export const SatelliteSensorTelemetryMessageSchema = z.object({
+  type: z.literal("sensor_telemetry"),
+  temperatureC: z.number().min(-40).max(125).optional(),
+  humidityPct: z.number().min(0).max(100).optional(),
+  presence: z.boolean().optional()
+});
+
+export const SatelliteIrLearnedMessageSchema = z.object({
+  type: z.literal("ir_learned"),
+  requestId: z.string().optional(),
+  ok: z.boolean(),
+  carrierHz: z.number().int().min(20000).max(80000).default(38000),
+  timingsUs: z.array(z.number().int().positive()).default([]),
+  reason: z.string().optional()
+});
+
 export const SatellitePingMessageSchema = z.object({
   type: z.literal("ping"),
   ts: z.number().int().optional()
@@ -58,6 +77,8 @@ export const SatelliteInboundMessageSchema = z.discriminatedUnion("type", [
   SatelliteEosMessageSchema,
   SatelliteMuteMessageSchema,
   SatelliteTileActionMessageSchema,
+  SatelliteSensorTelemetryMessageSchema,
+  SatelliteIrLearnedMessageSchema,
   SatellitePingMessageSchema
 ]);
 export type SatelliteInboundMessage = z.infer<typeof SatelliteInboundMessageSchema>;
@@ -121,6 +142,21 @@ export const BridgeDashboardStateMessageSchema = z.object({
 });
 export type BridgeDashboardStateMessage = z.infer<typeof BridgeDashboardStateMessageSchema>;
 
+export const BridgeIrSendMessageSchema = z.object({
+  type: z.literal("ir_send"),
+  carrierHz: z.number().int().min(20000).max(80000).default(38000),
+  timingsUs: z.array(z.number().int().positive()).min(2).max(1024),
+  repeats: z.number().int().min(1).max(10).default(1)
+});
+export type BridgeIrSendMessage = z.infer<typeof BridgeIrSendMessageSchema>;
+
+export const BridgeIrLearnStartMessageSchema = z.object({
+  type: z.literal("ir_learn_start"),
+  requestId: z.string().min(1),
+  timeoutMs: z.number().int().min(1000).max(30000).default(10000)
+});
+export type BridgeIrLearnStartMessage = z.infer<typeof BridgeIrLearnStartMessageSchema>;
+
 export const BridgePongMessageSchema = z.object({
   type: z.literal("pong"),
   ts: z.number().int().optional()
@@ -133,6 +169,8 @@ export const BridgeOutboundMessageSchema = z.discriminatedUnion("type", [
   BridgeWakeWordStartMessageSchema,
   BridgeWakeWordEndMessageSchema,
   BridgeDashboardStateMessageSchema,
+  BridgeIrSendMessageSchema,
+  BridgeIrLearnStartMessageSchema,
   BridgePongMessageSchema
 ]);
 export type BridgeOutboundMessage = z.infer<typeof BridgeOutboundMessageSchema>;
