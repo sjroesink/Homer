@@ -20,12 +20,13 @@ void app_main(void)
     homer_config_t cfg;
     ESP_ERROR_CHECK(homer_config_init(&cfg));
 
+    // Init Wi-Fi first while internal DMA SRAM is completely fresh
+    homer_net_init(homer_audio_play_pcm, homer_audio_play_chime);
     homer_ui_init(homer_audio_trigger_manual_turn, homer_net_send_tile_action);
     if (homer_mww_init() != ESP_OK) {
         ESP_LOGW(TAG, "microWakeWord init failed; touch-to-talk still available");
     }
     homer_serial_provisioning_start(on_config_updated);
-    homer_net_init(homer_audio_play_pcm, homer_audio_play_chime);
     homer_net_apply_config(&cfg);
     homer_audio_init();
 }
