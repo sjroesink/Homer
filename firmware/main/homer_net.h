@@ -20,6 +20,7 @@ bool homer_net_send_wake(const char *turn_id, const char *trigger);
 bool homer_net_send_audio(const int16_t *pcm, size_t samples);
 bool homer_net_send_eos(const char *turn_id, const char *reason);
 void homer_net_send_mute_state(bool muted);
+void homer_net_send_tile_action(int tile_index, const char *entity_id);
 
 #ifdef __cplusplus
 }

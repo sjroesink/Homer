@@ -6,6 +6,8 @@ import websocket from "@fastify/websocket";
 import Fastify, { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import {
+  BridgeDashboardStateMessage,
+  DashboardTileState,
   FirmwareManifest,
   FirmwareManifestSchema,
   HOMER_VERSION,
@@ -78,7 +80,114 @@ export async function createHomerServer(
       tflite: loaded.tflite,
       probabilityCutoff: wwCfg.probabilityCutoffOverride ?? loaded.meta.probabilityCutoff,
       slidingWindowSize: wwCfg.slidingWindowOverride ?? loaded.meta.slidingWindowSize,
-      tensorArenaSize: loaded.meta.tensorArenaSize
+      tensorArenaSize: loaded.meta.tensorArenaSize,
+      hasOverrides:
+        wwCfg.probabilityCutoffOverride !== null || wwCfg.slidingWindowOverride !== null
+    };
+  };
+
+  let dashboardPushTimer: NodeJS.Timeout | null = null;
+  const scheduleDashboardPush = () => {
+    if (dashboardPushTimer) return;
+    dashboardPushTimer = setTimeout(() => {
+      dashboardPushTimer = null;
+      satelliteHub.pushDashboardToAll();
+    }, 350);
+  };
+
+  const buildDashboardState = (): BridgeDashboardStateMessage => {
+    const cfg = configStore.getConfig();
+    const locale = cfg.language === "en" ? "en-GB" : "nl-NL";
+    const tz = process.env.TZ || "Europe/Amsterdam";
+    const now = new Date();
+    const time = new Intl.DateTimeFormat(locale, {
+      timeZone: tz,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).format(now);
+    const date = new Intl.DateTimeFormat(locale, {
+      timeZone: tz,
+      weekday: "short",
+      day: "numeric",
+      month: "short"
+    })
+      .format(now)
+      .replace(/\./g, "");
+
+    const allStates = haClient.getAllStates();
+    let lightsOn = 0;
+    for (const s of allStates) {
+      if (s.entity_id.startsWith("light.") && s.state === "on") {
+        lightsOn++;
+      }
+    }
+
+    // Temperature sensor: explicit config first, else auto-pick first numeric °C sensor (prefer woonkamer/living)
+    let tempText = "";
+    const configuredTemp = cfg.dashboard.temperatureEntityId.trim();
+    const tempEntity = configuredTemp
+      ? haClient.getEntityState(configuredTemp)
+      : allStates
+          .filter((s) => {
+            if (!s.entity_id.startsWith("sensor.")) return false;
+            const n = Number(s.state);
+            if (!Number.isFinite(n)) return false;
+            const dc = String(s.attributes?.device_class ?? "");
+            const unit = String(s.attributes?.unit_of_measurement ?? "");
+            return dc === "temperature" || unit.includes("°C");
+          })
+          .sort((a, b) => {
+            const score = (id: string) =>
+              /woonkamer|living|huiskamer|indoor|binnen/i.test(id) ? 0 : 1;
+            return score(a.entity_id) - score(b.entity_id);
+          })[0];
+
+    if (tempEntity && Number.isFinite(Number(tempEntity.state))) {
+      const val = Math.round(Number(tempEntity.state) * 10) / 10;
+      tempText = `${val.toFixed(1)}°C`;
+    }
+
+    const activeWw = getActiveWakeWordPush();
+    const wakeWord = activeWw?.name ?? "Hey Jarvis";
+
+    const tiles: DashboardTileState[] = [];
+    if (cfg.dashboard.tiles.length > 0) {
+      for (const t of cfg.dashboard.tiles.slice(0, 4)) {
+        const st = haClient.getEntityState(t.entityId);
+        const stateStr = st?.state ?? "unknown";
+        tiles.push({
+          label: t.label.slice(0, 20),
+          entityId: t.entityId,
+          state: stateStr,
+          active: stateStr === "on" || stateStr === "open" || stateStr === "playing"
+        });
+      }
+    } else {
+      const exposed = haClient.getExposedTargets();
+      const preferred = exposed.filter((e) =>
+        ["light", "switch", "scene", "script", "fan"].includes(e.domain)
+      );
+      for (const target of preferred.slice(0, 4)) {
+        const st = haClient.getEntityState(target.id);
+        const stateStr = st?.state ?? "off";
+        tiles.push({
+          label: target.name.slice(0, 20),
+          entityId: target.id,
+          state: stateStr,
+          active: stateStr === "on" || stateStr === "open" || stateStr === "playing"
+        });
+      }
+    }
+
+    return {
+      type: "dashboard_state",
+      time,
+      date,
+      tempText,
+      lightsOn,
+      wakeWord,
+      tiles
     };
   };
   const eventClients = new Set<WebSocket>();
@@ -116,6 +225,10 @@ export async function createHomerServer(
       getEntityConfig: () => configStore.getConfig().entities,
       onStatusChange: () => {
         broadcastEvent({ type: "health", health: getHealth() });
+        scheduleDashboardPush();
+      },
+      onStateChange: () => {
+        scheduleDashboardPush();
       }
     });
 
@@ -149,11 +262,33 @@ export async function createHomerServer(
     pipeline,
     getAuthToken: () => configStore.getConfig().satelliteAuthToken,
     getActiveWakeWord: getActiveWakeWordPush,
+    getDashboardState: buildDashboardState,
+    onTileAction: async (entityId: string) => {
+      const domain = entityId.split(".")[0] ?? "";
+      if (!domain) return;
+      if (domain === "scene" || domain === "script") {
+        await haClient.callService(domain, "turn_on", {}, { entity_id: entityId });
+      } else if (domain === "lock") {
+        const cur = haClient.getEntityState(entityId)?.state;
+        await haClient.callService(
+          "lock",
+          cur === "locked" ? "unlock" : "lock",
+          {},
+          { entity_id: entityId }
+        );
+      } else {
+        await haClient.callService(domain, "toggle", {}, { entity_id: entityId });
+      }
+    },
     onSatellitesChange: (satellites) => {
       broadcastEvent({ type: "satellites", satellites });
       broadcastEvent({ type: "health", health: getHealth() });
     }
   });
+
+  const clockInterval = setInterval(() => {
+    satelliteHub.pushDashboardToAll();
+  }, 30_000);
 
   const firmwareDistDir =
     opts.firmwareDistDir ??
@@ -187,6 +322,7 @@ export async function createHomerServer(
     }
 
     broadcastEvent({ type: "health", health: getHealth() });
+    satelliteHub.pushDashboardToAll();
     return configStore.getPublicConfig();
   });
 
@@ -393,6 +529,11 @@ export async function createHomerServer(
     pipeline,
     satelliteHub,
     close: async () => {
+      clearInterval(clockInterval);
+      if (dashboardPushTimer) {
+        clearTimeout(dashboardPushTimer);
+        dashboardPushTimer = null;
+      }
       haClient.stop();
       for (const ws of eventClients) {
         try {

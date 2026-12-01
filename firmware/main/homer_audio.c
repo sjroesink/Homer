@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bsp/esp-box-3.h"
+#include "driver/gpio.h"
 #include "esp_afe_config.h"
 #include "esp_afe_sr_iface.h"
 #include "esp_afe_sr_models.h"
@@ -90,12 +91,13 @@ void homer_audio_set_muted(bool muted)
     s_muted = muted;
     if (muted) {
         s_capturing = false;
-        homer_ui_set_state(HOMER_UI_MUTED, "Microphone Muted", "Tap Unmute to listen", 0);
+        homer_ui_set_audio_level(0);
+        homer_ui_set_state(HOMER_UI_MUTED, "Microphone Muted", "Press top Mute button", 0);
     } else {
         homer_mww_reset();
         char prompt[96];
         snprintf(prompt, sizeof(prompt), "Say \"%s\"", homer_mww_get_active_name());
-        homer_ui_set_state(HOMER_UI_IDLE, prompt, "Ready", 0);
+        homer_ui_set_state(HOMER_UI_IDLE, prompt, "Tap to talk  |  Swipe ->", 0);
     }
     homer_net_send_mute_state(muted);
 }
@@ -140,9 +142,20 @@ static void afe_fetch_task(void *arg)
     (void)arg;
     int64_t turn_start_us = 0;
     int64_t silence_start_us = 0;
+    int64_t last_mute_poll_us = 0;
     bool saw_speech = false;
 
     while (true) {
+        int64_t loop_now_us = esp_timer_get_time();
+        if ((loop_now_us - last_mute_poll_us) >= 120000) {
+            last_mute_poll_us = loop_now_us;
+            bool hw_muted = (gpio_get_level(GPIO_NUM_1) == 0);
+            if (hw_muted != s_muted) {
+                ESP_LOGI(TAG, "Hardware mute switch changed: %s", hw_muted ? "MUTED" : "UNMUTED");
+                homer_audio_set_muted(hw_muted);
+            }
+        }
+
         if (s_manual_trigger && !s_capturing && !s_muted) {
             s_manual_trigger = false;
             start_capture_turn("touch");
@@ -177,6 +190,16 @@ static void afe_fetch_task(void *arg)
 
         if (s_capturing) {
             if (samples > 0) {
+                uint32_t sum_abs = 0;
+                for (size_t i = 0; i < samples; i++) {
+                    int32_t v = res->data[i];
+                    sum_abs += (uint32_t)(v < 0 ? -v : v);
+                }
+                uint32_t avg = sum_abs / (uint32_t)samples;
+                uint32_t lvl = avg / 45;
+                if (lvl > 100) lvl = 100;
+                homer_ui_set_audio_level((uint8_t)lvl);
+
                 homer_net_send_audio(res->data, samples);
             }
 
@@ -190,6 +213,7 @@ static void afe_fetch_task(void *arg)
                 } else if ((now_us - silence_start_us) >= 650000) {
                     // 650ms post-speech silence -> fast endpointing
                     s_capturing = false;
+                    homer_ui_set_audio_level(0);
                     homer_mww_reset();
                     homer_ui_set_state(HOMER_UI_PROCESSING, "Thinking...", "Routing decision", 0);
                     homer_net_send_eos(s_turn_id, "vad");
@@ -199,6 +223,7 @@ static void afe_fetch_task(void *arg)
             // Hard max capture duration: 6 seconds
             if (s_capturing && (now_us - turn_start_us) >= 6000000) {
                 s_capturing = false;
+                homer_ui_set_audio_level(0);
                 homer_mww_reset();
                 homer_ui_set_state(HOMER_UI_PROCESSING, "Thinking...", "Routing decision", 0);
                 homer_net_send_eos(s_turn_id, "timeout");
@@ -210,6 +235,17 @@ static void afe_fetch_task(void *arg)
 void homer_audio_init(void)
 {
     s_spk_mutex = xSemaphoreCreateMutex();
+
+    // Configure physical BOX-3 top mute switch status line (GPIO1, active LOW = muted)
+    gpio_config_t mute_gpio = {
+        .pin_bit_mask = 1ULL << GPIO_NUM_1,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&mute_gpio);
+
     bsp_i2c_init();
     bsp_audio_init(NULL);
 
@@ -244,9 +280,11 @@ void homer_audio_init(void)
         }
     }
 
-    afe_config_t *afe_cfg = afe_config_init("MM", NULL, AFE_TYPE_SR, AFE_MODE_LOW_COST);
+    srmodel_list_t *models = esp_srmodel_init("model");
+    afe_config_t *afe_cfg = afe_config_init("MM", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
     if (afe_cfg) {
         afe_cfg->wakenet_init = false;
+        afe_cfg->wakenet_model_name = NULL;
         afe_cfg->vad_init = true;
         afe_cfg->vad_mode = VAD_MODE_3;
         afe_cfg->se_init = true;
@@ -261,7 +299,7 @@ void homer_audio_init(void)
 
     if (s_afe_data && s_mic_dev) {
         xTaskCreatePinnedToCore(mic_feed_task, "homer_mic", 6144, NULL, 6, NULL, 0);
-        xTaskCreatePinnedToCore(afe_fetch_task, "homer_afe", 12288, NULL, 5, NULL, 1);
+        xTaskCreatePinnedToCore(afe_fetch_task, "homer_afe", 16384, NULL, 5, NULL, 1);
         ESP_LOGI(TAG, "Audio front-end (VAD+SE) and microWakeWord initialized");
     } else {
         ESP_LOGE(TAG, "Failed to initialize AFE or microphone codec");

@@ -1,5 +1,6 @@
 import { WebSocket } from "ws";
 import {
+  BridgeDashboardStateMessage,
   BridgeOutboundMessage,
   SatelliteInboundMessageSchema,
   SatelliteInfo,
@@ -31,6 +32,7 @@ export interface ActiveWakeWordPush {
   probabilityCutoff: number;
   slidingWindowSize: number;
   tensorArenaSize: number;
+  hasOverrides?: boolean;
 }
 
 export class SatelliteHub {
@@ -38,17 +40,23 @@ export class SatelliteHub {
   private readonly pipeline: VoicePipeline;
   private readonly getAuthToken: () => string;
   private readonly getActiveWakeWord?: () => ActiveWakeWordPush | null;
+  private readonly getDashboardState?: () => BridgeDashboardStateMessage;
+  private readonly onTileAction?: (entityId: string) => Promise<void>;
   private readonly onSatellitesChange?: (list: SatelliteInfo[]) => void;
 
   constructor(opts: {
     pipeline: VoicePipeline;
     getAuthToken: () => string;
     getActiveWakeWord?: () => ActiveWakeWordPush | null;
+    getDashboardState?: () => BridgeDashboardStateMessage;
+    onTileAction?: (entityId: string) => Promise<void>;
     onSatellitesChange?: (list: SatelliteInfo[]) => void;
   }) {
     this.pipeline = opts.pipeline;
     this.getAuthToken = opts.getAuthToken;
     this.getActiveWakeWord = opts.getActiveWakeWord;
+    this.getDashboardState = opts.getDashboardState;
+    this.onTileAction = opts.onTileAction;
     this.onSatellitesChange = opts.onSatellitesChange;
   }
 
@@ -58,7 +66,18 @@ export class SatelliteHub {
         this.streamWakeWordToSatellite(sat, ww);
       }
     }
+    this.pushDashboardToAll();
     this.emitChange();
+  }
+
+  public pushDashboardToAll(): void {
+    const state = this.getDashboardState?.();
+    if (!state) return;
+    for (const sat of this.satellites.values()) {
+      if (sat.supportsWakeWordOta) {
+        this.sendJson(sat.socket, state);
+      }
+    }
   }
 
   public listSatellites(): SatelliteInfo[] {
@@ -151,8 +170,17 @@ export class SatelliteHub {
         this.sendJson(socket, { type: "ui_state", state: "idle" });
         const desiredWw = this.getActiveWakeWord?.();
         const satObj = this.satellites.get(deviceId);
-        if (desiredWw && satObj && satObj.supportsWakeWordOta) {
+        if (
+          desiredWw &&
+          satObj &&
+          satObj.supportsWakeWordOta &&
+          (msg.wakeWordSha256 !== desiredWw.sha256 || desiredWw.hasOverrides)
+        ) {
           this.streamWakeWordToSatellite(satObj, desiredWw);
+        }
+        if (satObj?.supportsWakeWordOta) {
+          const dash = this.getDashboardState?.();
+          if (dash) this.sendJson(socket, dash);
         }
         this.emitChange();
         return;
@@ -167,6 +195,11 @@ export class SatelliteHub {
         sat.info.muted = msg.muted;
         sat.info.uiState = msg.muted ? "muted" : "idle";
         this.emitChange();
+        return;
+      }
+
+      if (msg.type === "tile_action") {
+        void this.handleTileAction(sat, msg.entityId);
         return;
       }
 
@@ -189,6 +222,27 @@ export class SatelliteHub {
         this.emitChange();
       }
     });
+  }
+
+  private async handleTileAction(sat: ConnectedSatellite, entityId: string): Promise<void> {
+    if (!this.onTileAction) return;
+    try {
+      await this.onTileAction(entityId);
+      setTimeout(() => {
+        const dash = this.getDashboardState?.();
+        if (dash && sat.socket.readyState === WebSocket.OPEN) {
+          this.sendJson(sat.socket, dash);
+        }
+      }, 250);
+    } catch {
+      this.sendJson(sat.socket, {
+        type: "ui_state",
+        state: "error",
+        title: "Action failed",
+        subtitle: entityId.slice(0, 32),
+        chime: "error"
+      });
+    }
   }
 
   private async handleWake(sat: ConnectedSatellite, turnId: string): Promise<void> {

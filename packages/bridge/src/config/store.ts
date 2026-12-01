@@ -172,6 +172,7 @@ export class ConfigStore {
       },
       entities: structuredClone(c.entities),
       wakeWord: structuredClone(c.wakeWord),
+      dashboard: structuredClone(c.dashboard),
       satelliteAuthToken: maskSecret(c.satelliteAuthToken)
     };
   }

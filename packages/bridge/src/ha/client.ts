@@ -32,6 +32,7 @@ export interface HomeAssistantClientOptions {
   reconnectMaxMs?: number;
   commandTimeoutMs?: number;
   onStatusChange?: (connected: boolean) => void;
+  onStateChange?: () => void;
 }
 
 export class HomeAssistantClient {
@@ -80,6 +81,10 @@ export class HomeAssistantClient {
 
   public getEntityState(entityId: string): HaEntityState | undefined {
     return this.states.get(entityId);
+  }
+
+  public getAllStates(): HaEntityState[] {
+    return [...this.states.values()];
   }
 
   public getExposedTargets(): ExposedTarget[] {
@@ -234,6 +239,7 @@ export class HomeAssistantClient {
       } else {
         this.states.delete(data.entity_id);
       }
+      this.opts.onStateChange?.();
       return;
     }
     if (
@@ -267,6 +273,7 @@ export class HomeAssistantClient {
             this.states.set(item.entity_id, item);
           }
         }
+        this.opts.onStateChange?.();
       }
     } catch {
       // Non-fatal; reconnect or retry will recover

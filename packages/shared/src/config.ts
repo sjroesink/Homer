@@ -131,6 +131,18 @@ export const EntityExposureConfigSchema = z.object({
   excludedEntityIds: z.array(z.string()).default([])
 });
 
+export const QuickTileConfigSchema = z.object({
+  label: z.string().min(1).max(24),
+  entityId: z.string().min(1)
+});
+export type QuickTileConfig = z.infer<typeof QuickTileConfigSchema>;
+
+export const DashboardConfigSchema = z.object({
+  temperatureEntityId: z.string().default(""),
+  tiles: z.array(QuickTileConfigSchema).max(4).default([])
+});
+export type DashboardConfig = z.infer<typeof DashboardConfigSchema>;
+
 export const HomerConfigSchema = z.object({
   language: LanguageSchema.default("nl"),
   homeAssistant: HomeAssistantConfigSchema.default({}),
@@ -139,6 +151,7 @@ export const HomerConfigSchema = z.object({
   tts: TtsConfigSchema.default({}),
   entities: EntityExposureConfigSchema.default({}),
   wakeWord: WakeWordConfigSchema.default({}),
+  dashboard: DashboardConfigSchema.default({}),
   satelliteAuthToken: z.string().default("")
 });
 export type HomerConfig = z.infer<typeof HomerConfigSchema>;
@@ -221,6 +234,7 @@ export const PublicHomerConfigSchema = z.object({
   }),
   entities: EntityExposureConfigSchema,
   wakeWord: WakeWordConfigSchema,
+  dashboard: DashboardConfigSchema,
   satelliteAuthToken: RedactedSecretMetaSchema
 });
 export type PublicHomerConfig = z.infer<typeof PublicHomerConfigSchema>;

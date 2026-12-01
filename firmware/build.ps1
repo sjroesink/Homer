@@ -1,6 +1,6 @@
 param(
   [string]$IdfImage = "espressif/idf:v5.3.2",
-  [string]$Version = "0.2.0"
+  [string]$Version = "0.2.1"
 )
 
 $ErrorActionPreference = "Stop"

@@ -175,9 +175,6 @@ void reset_state_locked()
     if (s_frontend_ready) {
         FrontendReset(&s_frontend_state);
     }
-    if (s_interpreter) {
-        s_interpreter->Reset();
-    }
 }
 
 } // namespace
@@ -250,21 +247,16 @@ extern "C" esp_err_t homer_mww_load_model(
         return ESP_ERR_INVALID_ARG;
     }
 
-    // Generous PSRAM arena (BOX-3 has 16MB Octal PSRAM)
-    size_t arena_bytes = std::max<size_t>(tensor_arena_size * 2, 65536);
+    // Generous PSRAM arenas (BOX-3 has 16MB Octal PSRAM)
+    size_t arena_bytes = std::max<size_t>(tensor_arena_size * 2, 81920);
     arena_bytes = (arena_bytes + 15) & ~static_cast<size_t>(15);
 
     uint8_t *new_tensor_arena = static_cast<uint8_t *>(
         heap_caps_aligned_alloc(16, arena_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
     );
     uint8_t *new_var_arena = static_cast<uint8_t *>(
-        heap_caps_aligned_alloc(16, kVarArenaSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+        heap_caps_aligned_alloc(16, kVarArenaSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
     );
-    if (!new_var_arena) {
-        new_var_arena = static_cast<uint8_t *>(
-            heap_caps_aligned_alloc(16, kVarArenaSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
-        );
-    }
 
     if (!new_tensor_arena || !new_var_arena) {
         ESP_LOGE(TAG, "Failed to allocate TFLM arenas (%u bytes)", (unsigned)arena_bytes);

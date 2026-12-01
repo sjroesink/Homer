@@ -41,6 +41,12 @@ export const SatelliteMuteMessageSchema = z.object({
   muted: z.boolean()
 });
 
+export const SatelliteTileActionMessageSchema = z.object({
+  type: z.literal("tile_action"),
+  tileIndex: z.number().int().min(0).max(3),
+  entityId: z.string().min(1)
+});
+
 export const SatellitePingMessageSchema = z.object({
   type: z.literal("ping"),
   ts: z.number().int().optional()
@@ -51,6 +57,7 @@ export const SatelliteInboundMessageSchema = z.discriminatedUnion("type", [
   SatelliteWakeMessageSchema,
   SatelliteEosMessageSchema,
   SatelliteMuteMessageSchema,
+  SatelliteTileActionMessageSchema,
   SatellitePingMessageSchema
 ]);
 export type SatelliteInboundMessage = z.infer<typeof SatelliteInboundMessageSchema>;
@@ -95,6 +102,25 @@ export const BridgeWakeWordEndMessageSchema = z.object({
   id: z.string().min(1)
 });
 
+export const DashboardTileStateSchema = z.object({
+  label: z.string(),
+  entityId: z.string(),
+  state: z.string(),
+  active: z.boolean()
+});
+export type DashboardTileState = z.infer<typeof DashboardTileStateSchema>;
+
+export const BridgeDashboardStateMessageSchema = z.object({
+  type: z.literal("dashboard_state"),
+  time: z.string(),
+  date: z.string(),
+  tempText: z.string(),
+  lightsOn: z.number().int().nonnegative(),
+  wakeWord: z.string(),
+  tiles: z.array(DashboardTileStateSchema).max(4)
+});
+export type BridgeDashboardStateMessage = z.infer<typeof BridgeDashboardStateMessageSchema>;
+
 export const BridgePongMessageSchema = z.object({
   type: z.literal("pong"),
   ts: z.number().int().optional()
@@ -106,6 +132,7 @@ export const BridgeOutboundMessageSchema = z.discriminatedUnion("type", [
   BridgeTtsEndMessageSchema,
   BridgeWakeWordStartMessageSchema,
   BridgeWakeWordEndMessageSchema,
+  BridgeDashboardStateMessageSchema,
   BridgePongMessageSchema
 ]);
 export type BridgeOutboundMessage = z.infer<typeof BridgeOutboundMessageSchema>;

@@ -20,7 +20,7 @@ void app_main(void)
     homer_config_t cfg;
     ESP_ERROR_CHECK(homer_config_init(&cfg));
 
-    homer_ui_init(homer_audio_trigger_manual_turn, homer_audio_set_muted);
+    homer_ui_init(homer_audio_trigger_manual_turn, homer_net_send_tile_action);
     if (homer_mww_init() != ESP_OK) {
         ESP_LOGW(TAG, "microWakeWord init failed; touch-to-talk still available");
     }

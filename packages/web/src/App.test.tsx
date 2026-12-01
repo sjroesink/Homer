@@ -85,6 +85,10 @@ describe("Homer Web UI components", () => {
             probabilityCutoffOverride: null,
             slidingWindowOverride: null
           },
+          dashboard: {
+            temperatureEntityId: "",
+            tiles: []
+          },
           satelliteAuthToken: { configured: false, masked: "" }
         }}
       />

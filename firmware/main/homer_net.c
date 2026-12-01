@@ -133,6 +133,45 @@ static void handle_ws_json(const char *json_str)
         if (cJSON_IsString(chime) && s_on_chime) {
             s_on_chime(chime->valuestring);
         }
+    } else if (strcmp(type->valuestring, "dashboard_state") == 0) {
+        homer_ui_dashboard_t dash;
+        memset(&dash, 0, sizeof(dash));
+
+        cJSON *time_j = cJSON_GetObjectItem(root, "time");
+        cJSON *date_j = cJSON_GetObjectItem(root, "date");
+        cJSON *temp_j = cJSON_GetObjectItem(root, "tempText");
+        cJSON *lights_j = cJSON_GetObjectItem(root, "lightsOn");
+        cJSON *ww_j = cJSON_GetObjectItem(root, "wakeWord");
+        cJSON *tiles_j = cJSON_GetObjectItem(root, "tiles");
+
+        if (cJSON_IsString(time_j)) strncpy(dash.time_str, time_j->valuestring, sizeof(dash.time_str) - 1);
+        if (cJSON_IsString(date_j)) strncpy(dash.date_str, date_j->valuestring, sizeof(dash.date_str) - 1);
+        if (cJSON_IsString(temp_j)) strncpy(dash.temp_str, temp_j->valuestring, sizeof(dash.temp_str) - 1);
+        if (cJSON_IsNumber(lights_j)) dash.lights_on = (int)lights_j->valuedouble;
+        if (cJSON_IsString(ww_j)) {
+            strncpy(dash.wake_word, ww_j->valuestring, sizeof(dash.wake_word) - 1);
+        } else {
+            strncpy(dash.wake_word, homer_mww_get_active_name(), sizeof(dash.wake_word) - 1);
+        }
+
+        if (cJSON_IsArray(tiles_j)) {
+            int n = cJSON_GetArraySize(tiles_j);
+            if (n > HOMER_MAX_TILES) n = HOMER_MAX_TILES;
+            for (int i = 0; i < n; i++) {
+                cJSON *item = cJSON_GetArrayItem(tiles_j, i);
+                if (!cJSON_IsObject(item)) continue;
+                cJSON *lbl = cJSON_GetObjectItem(item, "label");
+                cJSON *eid = cJSON_GetObjectItem(item, "entityId");
+                cJSON *st = cJSON_GetObjectItem(item, "state");
+                cJSON *act = cJSON_GetObjectItem(item, "active");
+                if (cJSON_IsString(lbl)) strncpy(dash.tiles[i].label, lbl->valuestring, sizeof(dash.tiles[i].label) - 1);
+                if (cJSON_IsString(eid)) strncpy(dash.tiles[i].entity_id, eid->valuestring, sizeof(dash.tiles[i].entity_id) - 1);
+                if (cJSON_IsString(st)) strncpy(dash.tiles[i].state, st->valuestring, sizeof(dash.tiles[i].state) - 1);
+                dash.tiles[i].active = cJSON_IsBool(act) && cJSON_IsTrue(act);
+                dash.tiles[i].present = dash.tiles[i].entity_id[0] != '\0';
+            }
+        }
+        homer_ui_update_dashboard(&dash);
     } else if (strcmp(type->valuestring, "tts_start") == 0) {
         s_rx_bin_mode = RX_BIN_TTS;
     } else if (strcmp(type->valuestring, "tts_end") == 0) {
@@ -277,6 +316,7 @@ static void start_websocket_client(void)
         .reconnect_timeout_ms = 3000,
         .network_timeout_ms = 5000,
         .buffer_size = 4096,
+        .task_stack = 16384,
     };
     s_ws = esp_websocket_client_init(&ws_cfg);
     esp_websocket_register_events(s_ws, WEBSOCKET_EVENT_ANY, ws_event_handler, NULL);
@@ -395,6 +435,17 @@ void homer_net_send_mute_state(bool muted)
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "type", "mute_state");
     cJSON_AddBoolToObject(root, "muted", muted);
+    send_json(root);
+    cJSON_Delete(root);
+}
+
+void homer_net_send_tile_action(int tile_index, const char *entity_id)
+{
+    if (!s_ws_connected || !entity_id || !entity_id[0]) return;
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "type", "tile_action");
+    cJSON_AddNumberToObject(root, "tileIndex", tile_index);
+    cJSON_AddStringToObject(root, "entityId", entity_id);
     send_json(root);
     cJSON_Delete(root);
 }

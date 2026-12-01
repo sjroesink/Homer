@@ -154,7 +154,13 @@ export function App() {
             }
           />
         )}
-        {tab === "satellites" && <SatellitesView satellites={satellites} />}
+        {tab === "satellites" && (
+          <SatellitesView
+            satellites={satellites}
+            config={config}
+            onConfigUpdated={(next) => setConfig(next)}
+          />
+        )}
       </main>
     </div>
   );
