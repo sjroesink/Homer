@@ -15,8 +15,11 @@ import { SttSession } from "./voice/types.js";
 interface ActiveTurn {
   turnId: string;
   startedAt: number;
-  sttProvider: SttProviderId;
-  sttSession: SttSession;
+  sttProvider: SttProviderId | null;
+  sttSession: SttSession | null;
+  pendingChunks: Buffer[];
+  pendingEos: boolean;
+  aborted: boolean;
 }
 
 interface ConnectedSatellite {
@@ -172,13 +175,17 @@ export class SatelliteHub implements IrSatelliteTransport {
       if (isBinary) {
         if (!deviceId) return;
         const sat = this.satellites.get(deviceId);
-        if (sat?.activeTurn) {
+        if (sat?.activeTurn && !sat.activeTurn.aborted) {
           const buf = Buffer.isBuffer(data)
             ? data
             : Array.isArray(data)
               ? Buffer.concat(data)
               : Buffer.from(data);
-          sat.activeTurn.sttSession.pushAudio(buf);
+          if (sat.activeTurn.sttSession) {
+            sat.activeTurn.sttSession.pushAudio(buf);
+          } else {
+            sat.activeTurn.pendingChunks.push(buf);
+          }
         }
         return;
       }
@@ -221,7 +228,10 @@ export class SatelliteHub implements IrSatelliteTransport {
         const now = new Date().toISOString();
         const existing = this.satellites.get(deviceId);
         if (existing && existing.socket !== socket) {
-          existing.activeTurn?.sttSession.abort();
+          if (existing.activeTurn) {
+            existing.activeTurn.aborted = true;
+            existing.activeTurn.sttSession?.abort();
+          }
           try {
             existing.socket.close();
           } catch {
@@ -339,7 +349,10 @@ export class SatelliteHub implements IrSatelliteTransport {
       if (!deviceId) return;
       const sat = this.satellites.get(deviceId);
       if (sat && sat.socket === socket) {
-        sat.activeTurn?.sttSession.abort();
+        if (sat.activeTurn) {
+          sat.activeTurn.aborted = true;
+          sat.activeTurn.sttSession?.abort();
+        }
         this.satellites.delete(deviceId);
         this.emitChange();
       }
@@ -369,27 +382,51 @@ export class SatelliteHub implements IrSatelliteTransport {
 
   private async handleWake(sat: ConnectedSatellite, turnId: string): Promise<void> {
     if (sat.activeTurn) {
-      sat.activeTurn.sttSession.abort();
+      sat.activeTurn.aborted = true;
+      sat.activeTurn.sttSession?.abort();
       sat.activeTurn = null;
     }
 
+    const turn: ActiveTurn = {
+      turnId,
+      startedAt: performance.now(),
+      sttProvider: null,
+      sttSession: null,
+      pendingChunks: [],
+      pendingEos: false,
+      aborted: false
+    };
+    sat.activeTurn = turn;
+
     this.setUiState(sat, "listening");
+    // Do NOT echo chime:"listen" back while the satellite is actively capturing audio,
+    // otherwise the speaker chime bleeds into the microphone and Whisper hears "MUZIEK".
     this.sendJson(sat.socket, {
       type: "ui_state",
       state: "listening",
       turnId,
-      chime: "listen"
+      chime: "none"
     });
 
     try {
       const { providerId, session } = await this.pipeline.startSttSession();
-      sat.activeTurn = {
-        turnId,
-        startedAt: performance.now(),
-        sttProvider: providerId,
-        sttSession: session
-      };
+      if (turn.aborted || sat.activeTurn !== turn) {
+        session.abort();
+        return;
+      }
+      turn.sttProvider = providerId;
+      turn.sttSession = session;
+      for (const chunk of turn.pendingChunks) {
+        session.pushAudio(chunk);
+      }
+      turn.pendingChunks = [];
+      if (turn.pendingEos) {
+        void this.handleEos(sat, turnId);
+      }
     } catch (err) {
+      if (sat.activeTurn === turn) {
+        sat.activeTurn = null;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       this.setUiState(sat, "error");
       this.sendJson(sat.socket, {
@@ -406,6 +443,11 @@ export class SatelliteHub implements IrSatelliteTransport {
   private async handleEos(sat: ConnectedSatellite, turnId: string): Promise<void> {
     const turn = sat.activeTurn;
     if (!turn || turn.turnId !== turnId) return;
+    if (!turn.sttSession || !turn.sttProvider) {
+      // STT TCP handshake is still connecting; handleEos will re-run once ready.
+      turn.pendingEos = true;
+      return;
+    }
     sat.activeTurn = null;
 
     this.setUiState(sat, "processing");

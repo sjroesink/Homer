@@ -35,6 +35,7 @@ void homer_mww_reset(void);
 const char *homer_mww_get_active_id(void);
 const char *homer_mww_get_active_name(void);
 const char *homer_mww_get_active_sha256(void);
+float homer_mww_take_peak_prob(void);
 
 #ifdef __cplusplus
 }

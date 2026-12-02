@@ -67,6 +67,7 @@ static uint8_t s_prob_ring[kMaxSlidingWindow] = {0};
 static int s_prob_idx = 0;
 static int s_prob_count = 0;
 static int s_ignore_windows = 0;
+static float s_peak_prob = 0.0f;
 
 static int16_t s_pcm_buf[kPcmBufCapacity];
 static size_t s_pcm_len = 0;
@@ -427,6 +428,10 @@ extern "C" bool homer_mww_feed(const int16_t *pcm16k, size_t samples)
 
                     if (s_interpreter->Invoke() == kTfLiteOk) {
                         uint8_t prob = s_output_tensor->data.uint8[0];
+                        float pf = static_cast<float>(prob) / 255.0f;
+                        if (pf > s_peak_prob) {
+                            s_peak_prob = pf;
+                        }
                         s_prob_ring[s_prob_idx] = prob;
                         s_prob_idx = (s_prob_idx + 1) % s_sliding_window;
                         if (s_prob_count < s_sliding_window) {
@@ -491,4 +496,11 @@ extern "C" const char *homer_mww_get_active_name(void)
 extern "C" const char *homer_mww_get_active_sha256(void)
 {
     return s_active_sha256;
+}
+
+extern "C" float homer_mww_take_peak_prob(void)
+{
+    float p = s_peak_prob;
+    s_peak_prob = 0.0f;
+    return p;
 }

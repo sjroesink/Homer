@@ -32,8 +32,29 @@ static esp_afe_sr_data_t *s_afe_data = NULL;
 static volatile bool s_muted = false;
 static volatile bool s_capturing = false;
 static volatile bool s_manual_trigger = false;
+static volatile uint32_t s_raw_mic_avg = 0;
 static char s_turn_id[32];
 static uint32_t s_turn_seq = 0;
+
+static void write_mono_to_stereo_spk(const int16_t *mono, size_t samples)
+{
+    if (!s_spk_dev || !s_spk_mutex || !mono || samples == 0) return;
+    int16_t stereo_chunk[512]; // 256 stereo frames
+    xSemaphoreTake(s_spk_mutex, portMAX_DELAY);
+    size_t offset = 0;
+    while (offset < samples) {
+        size_t n = samples - offset;
+        if (n > 256) n = 256;
+        for (size_t i = 0; i < n; i++) {
+            int16_t s = mono[offset + i];
+            stereo_chunk[i * 2] = s;
+            stereo_chunk[i * 2 + 1] = s;
+        }
+        esp_codec_dev_write(s_spk_dev, stereo_chunk, (int)(n * 2 * sizeof(int16_t)));
+        offset += n;
+    }
+    xSemaphoreGive(s_spk_mutex);
+}
 
 static void play_tone(int freq_hz, int duration_ms, float amp)
 {
@@ -50,9 +71,7 @@ static void play_tone(int freq_hz, int duration_ms, float amp)
         buf[i] = (int16_t)(sinf(two_pi_f * (float)i) * amp * env * 22000.0f);
     }
 
-    xSemaphoreTake(s_spk_mutex, portMAX_DELAY);
-    esp_codec_dev_write(s_spk_dev, buf, samples * (int)sizeof(int16_t));
-    xSemaphoreGive(s_spk_mutex);
+    write_mono_to_stereo_spk(buf, (size_t)samples);
     free(buf);
 }
 
@@ -60,23 +79,21 @@ void homer_audio_play_chime(const char *chime_name)
 {
     if (!chime_name || strcmp(chime_name, "none") == 0) return;
     if (strcmp(chime_name, "listen") == 0) {
-        play_tone(660, 70, 0.35f);
-        play_tone(880, 90, 0.35f);
+        play_tone(660, 70, 0.30f);
+        play_tone(880, 90, 0.30f);
     } else if (strcmp(chime_name, "success") == 0) {
-        play_tone(784, 70, 0.35f);
-        play_tone(1046, 110, 0.35f);
+        play_tone(784, 70, 0.32f);
+        play_tone(1046, 110, 0.32f);
     } else if (strcmp(chime_name, "error") == 0) {
-        play_tone(330, 140, 0.40f);
-        play_tone(240, 180, 0.40f);
+        play_tone(330, 140, 0.35f);
+        play_tone(240, 180, 0.35f);
     }
 }
 
 void homer_audio_play_pcm(const uint8_t *pcm, size_t len)
 {
-    if (!s_spk_dev || !s_spk_mutex || !pcm || len == 0) return;
-    xSemaphoreTake(s_spk_mutex, portMAX_DELAY);
-    esp_codec_dev_write(s_spk_dev, (void *)pcm, (int)len);
-    xSemaphoreGive(s_spk_mutex);
+    if (!s_spk_dev || !s_spk_mutex || !pcm || len < 2) return;
+    write_mono_to_stereo_spk((const int16_t *)pcm, len / sizeof(int16_t));
 }
 
 void homer_audio_trigger_manual_turn(void)
@@ -111,9 +128,14 @@ static void start_capture_turn(const char *trigger)
     }
 
     snprintf(s_turn_id, sizeof(s_turn_id), "t%lu", (unsigned long)(++s_turn_seq));
-    s_capturing = true;
     homer_ui_set_state(HOMER_UI_LISTENING, "Listening...", "Speak your command", 0);
+    // Play listen chime BEFORE opening capture so the chime never leaks into Whisper STT!
     homer_audio_play_chime("listen");
+    vTaskDelay(pdMS_TO_TICKS(80));
+    if (s_afe_handle && s_afe_data) {
+        s_afe_handle->reset_buffer(s_afe_data);
+    }
+    s_capturing = true;
     homer_net_send_wake(s_turn_id, trigger);
 }
 
@@ -127,6 +149,13 @@ static void mic_feed_task(void *arg)
 
     while (buf) {
         if (esp_codec_dev_read(s_mic_dev, buf, (int)bytes) == ESP_OK) {
+            uint32_t sum = 0;
+            int total = chunksize * nch;
+            for (int i = 0; i < total; i++) {
+                int32_t v = buf[i];
+                sum += (uint32_t)(v < 0 ? -v : v);
+            }
+            s_raw_mic_avg = total > 0 ? (sum / (uint32_t)total) : 0;
             if (!s_muted) {
                 s_afe_handle->feed(s_afe_data, buf);
             }
@@ -143,6 +172,8 @@ static void afe_fetch_task(void *arg)
     int64_t turn_start_us = 0;
     int64_t silence_start_us = 0;
     int64_t last_mute_poll_us = 0;
+    int64_t last_diag_us = 0;
+    uint32_t diag_afe_peak = 0;
     bool saw_speech = false;
 
     while (true) {
@@ -176,6 +207,33 @@ static void afe_fetch_task(void *arg)
         }
 
         size_t samples = (size_t)res->data_size / sizeof(int16_t);
+        uint32_t afe_avg = 0;
+        if (samples > 0) {
+            uint32_t sum_abs = 0;
+            for (size_t i = 0; i < samples; i++) {
+                int32_t v = res->data[i];
+                sum_abs += (uint32_t)(v < 0 ? -v : v);
+            }
+            afe_avg = sum_abs / (uint32_t)samples;
+            if (afe_avg > diag_afe_peak) diag_afe_peak = afe_avg;
+        }
+
+        if ((loop_now_us - last_diag_us) >= 3000000) {
+            last_diag_us = loop_now_us;
+            float mww_peak = homer_mww_take_peak_prob();
+            if (diag_afe_peak > 40 || mww_peak >= 0.05f || s_capturing) {
+                ESP_LOGI(
+                    TAG,
+                    "[diag] raw_avg=%lu afe_peak=%lu vad=%d mww_peak=%.3f capturing=%d",
+                    (unsigned long)s_raw_mic_avg,
+                    (unsigned long)diag_afe_peak,
+                    (int)res->vad_state,
+                    mww_peak,
+                    s_capturing ? 1 : 0
+                );
+            }
+            diag_afe_peak = 0;
+        }
 
         if (!s_capturing) {
             if (samples > 0 && homer_mww_feed(res->data, samples)) {
@@ -190,13 +248,7 @@ static void afe_fetch_task(void *arg)
 
         if (s_capturing) {
             if (samples > 0) {
-                uint32_t sum_abs = 0;
-                for (size_t i = 0; i < samples; i++) {
-                    int32_t v = res->data[i];
-                    sum_abs += (uint32_t)(v < 0 ? -v : v);
-                }
-                uint32_t avg = sum_abs / (uint32_t)samples;
-                uint32_t lvl = avg / 45;
+                uint32_t lvl = afe_avg / 45;
                 if (lvl > 100) lvl = 100;
                 homer_ui_set_audio_level((uint8_t)lvl);
 
@@ -252,31 +304,26 @@ void homer_audio_init(void)
     s_mic_dev = bsp_audio_codec_microphone_init();
     s_spk_dev = bsp_audio_codec_speaker_init();
 
-    esp_codec_dev_sample_info_t fs_mic = {
+    // Match official esp-box-3 BSP: open BOTH speaker (ES8311) and mic (ES7210)
+    // with the exact same stereo 16kHz 16-bit format so the shared I2S clock never shifts!
+    esp_codec_dev_sample_info_t fs = {
         .sample_rate = 16000,
         .channel = 2,
         .bits_per_sample = 16,
     };
-    if (s_mic_dev) {
-        if (esp_codec_dev_open(s_mic_dev, &fs_mic) == ESP_OK) {
-            esp_codec_dev_set_in_gain(s_mic_dev, 24.0f);
-        } else {
-            ESP_LOGW(TAG, "Failed to open mic codec");
-            s_mic_dev = NULL;
-        }
-    }
-
-    esp_codec_dev_sample_info_t fs_spk = {
-        .sample_rate = 16000,
-        .channel = 1,
-        .bits_per_sample = 16,
-    };
     if (s_spk_dev) {
-        if (esp_codec_dev_open(s_spk_dev, &fs_spk) == ESP_OK) {
+        if (esp_codec_dev_open(s_spk_dev, &fs) == ESP_OK) {
             esp_codec_dev_set_out_vol(s_spk_dev, 75);
         } else {
             ESP_LOGW(TAG, "Failed to open speaker codec");
             s_spk_dev = NULL;
+        }
+    }
+    if (s_mic_dev) {
+        esp_codec_dev_set_in_gain(s_mic_dev, 30.0f);
+        if (esp_codec_dev_open(s_mic_dev, &fs) != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to open mic codec");
+            s_mic_dev = NULL;
         }
     }
 
