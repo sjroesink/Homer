@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDF_IMAGE="${IDF_IMAGE:-espressif/idf:v5.3.2}"
-VERSION="${HOMER_FW_VERSION:-0.3.2}"
+VERSION="${HOMER_FW_VERSION:-0.3.4}"
 
 mkdir -p "$SCRIPT_DIR/dist"
 

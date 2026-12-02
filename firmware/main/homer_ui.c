@@ -16,7 +16,7 @@ static const char *TAG = "homer_ui";
 static const int BRIGHTNESS_ACTIVE = 88;
 static const int BRIGHTNESS_AMBIENT = 18;
 static const int64_t AUTO_DIM_AFTER_US = 30LL * 1000000LL;
-static const int64_t AUTO_IDLE_AFTER_US = 4500000LL; // 4.5s after success/error
+static const int64_t AUTO_IDLE_AFTER_US = 6000000LL; // 6s after success/error so heard text is readable
 
 // LVGL widgets - Page 0 (Clock + Animated Homer Eyes + Tap-to-Speak)
 static lv_obj_t *s_tileview = NULL;

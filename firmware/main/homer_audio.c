@@ -32,7 +32,8 @@ static esp_afe_sr_data_t *s_afe_data = NULL;
 static volatile bool s_muted = false;
 static volatile bool s_capturing = false;
 static volatile bool s_manual_trigger = false;
-static volatile uint32_t s_raw_mic_avg = 0;
+static volatile uint32_t s_ch0_avg = 0;
+static volatile uint32_t s_ch1_avg = 0;
 static char s_turn_id[32];
 static uint32_t s_turn_seq = 0;
 
@@ -149,13 +150,18 @@ static void mic_feed_task(void *arg)
 
     while (buf) {
         if (esp_codec_dev_read(s_mic_dev, buf, (int)bytes) == ESP_OK) {
-            uint32_t sum = 0;
-            int total = chunksize * nch;
-            for (int i = 0; i < total; i++) {
-                int32_t v = buf[i];
-                sum += (uint32_t)(v < 0 ? -v : v);
+            uint32_t sum0 = 0;
+            uint32_t sum1 = 0;
+            for (int i = 0; i < chunksize; i++) {
+                int32_t v0 = buf[i * nch];
+                sum0 += (uint32_t)(v0 < 0 ? -v0 : v0);
+                if (nch > 1) {
+                    int32_t v1 = buf[i * nch + 1];
+                    sum1 += (uint32_t)(v1 < 0 ? -v1 : v1);
+                }
             }
-            s_raw_mic_avg = total > 0 ? (sum / (uint32_t)total) : 0;
+            s_ch0_avg = chunksize > 0 ? (sum0 / (uint32_t)chunksize) : 0;
+            s_ch1_avg = (chunksize > 0 && nch > 1) ? (sum1 / (uint32_t)chunksize) : 0;
             if (!s_muted) {
                 s_afe_handle->feed(s_afe_data, buf);
             }
@@ -224,8 +230,9 @@ static void afe_fetch_task(void *arg)
             if (diag_afe_peak > 40 || mww_peak >= 0.05f || s_capturing) {
                 ESP_LOGI(
                     TAG,
-                    "[diag] raw_avg=%lu afe_peak=%lu vad=%d mww_peak=%.3f capturing=%d",
-                    (unsigned long)s_raw_mic_avg,
+                    "[diag] ch0=%lu ch1=%lu afe_peak=%lu vad=%d mww_peak=%.3f capturing=%d",
+                    (unsigned long)s_ch0_avg,
+                    (unsigned long)s_ch1_avg,
                     (unsigned long)diag_afe_peak,
                     (int)res->vad_state,
                     mww_peak,
@@ -320,8 +327,12 @@ void homer_audio_init(void)
         }
     }
     if (s_mic_dev) {
-        esp_codec_dev_set_in_gain(s_mic_dev, 30.0f);
-        if (esp_codec_dev_open(s_mic_dev, &fs) != ESP_OK) {
+        if (esp_codec_dev_open(s_mic_dev, &fs) == ESP_OK) {
+            // IMPORTANT: esp_codec_dev_set_in_gain MUST be called AFTER esp_codec_dev_open()
+            // (calling it before open fails silently and leaves ES7210 at 0 dB!).
+            int gain_ret = esp_codec_dev_set_in_gain(s_mic_dev, 36.0f);
+            ESP_LOGI(TAG, "ES7210 mic opened (16kHz stereo), set_in_gain(36dB) ret=%d", gain_ret);
+        } else {
             ESP_LOGW(TAG, "Failed to open mic codec");
             s_mic_dev = NULL;
         }
@@ -333,8 +344,8 @@ void homer_audio_init(void)
         afe_cfg->wakenet_init = false;
         afe_cfg->wakenet_model_name = NULL;
         afe_cfg->vad_init = true;
-        afe_cfg->vad_mode = VAD_MODE_3;
-        afe_cfg->se_init = true;
+        afe_cfg->vad_mode = VAD_MODE_1;
+        afe_cfg->se_init = false;
         afe_cfg->aec_init = false;
 
         s_afe_handle = esp_afe_handle_from_config(afe_cfg);

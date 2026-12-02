@@ -476,14 +476,32 @@ export class SatelliteHub implements IrSatelliteTransport {
     }
 
     const sttMs = Math.round(performance.now() - sttFinishStart);
-    if (!transcript.trim()) {
+    const heard = transcript.trim();
+    if (!heard) {
       this.setUiState(sat, "idle");
-      this.sendJson(sat.socket, { type: "ui_state", state: "idle", turnId });
+      this.sendJson(sat.socket, {
+        type: "ui_state",
+        state: "error",
+        turnId,
+        title: "Niets gehoord",
+        subtitle: "STT gaf lege tekst terug",
+        chime: "error"
+      });
       return;
     }
 
+    // Immediately show the heard STT transcript on the BOX-3 screen while routing decision
+    const heardPreview = `"${heard.slice(0, 44)}"`;
+    this.sendJson(sat.socket, {
+      type: "ui_state",
+      state: "processing",
+      turnId,
+      title: heardPreview,
+      subtitle: `STT ${sttMs} ms · Verwerken...`
+    });
+
     const trace = await this.pipeline.processTextCommand({
-      transcript,
+      transcript: heard,
       source: "satellite",
       satelliteId: sat.info.deviceId,
       satelliteName: sat.info.name,
@@ -492,12 +510,16 @@ export class SatelliteHub implements IrSatelliteTransport {
       onImmediateFeedback: (fb) => {
         this.setUiState(sat, fb.state);
         sat.info.lastLatencyMs = fb.latencyMs;
+        const subtitleWithHeard =
+          fb.state === "success"
+            ? heardPreview
+            : `${heardPreview} · ${fb.subtitle}`.slice(0, 88);
         this.sendJson(sat.socket, {
           type: "ui_state",
           state: fb.state,
           turnId,
           title: fb.title,
-          subtitle: fb.subtitle,
+          subtitle: subtitleWithHeard,
           latencyMs: fb.latencyMs,
           chime: fb.chime
         });
