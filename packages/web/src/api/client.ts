@@ -30,10 +30,13 @@ export interface HarmonyModel {
 
 export interface HaEntityInventoryItem {
   id: string;
-  kind: "entity" | "area";
+  kind: "entity" | "area" | "group";
   domain: string;
   name: string;
   areaName?: string;
+  floorName?: string;
+  labels?: string[];
+  memberCount?: number;
   state?: string;
   haExposed: boolean;
   exposed: boolean;

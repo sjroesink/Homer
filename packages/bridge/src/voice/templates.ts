@@ -186,6 +186,120 @@ export function formatStatusResponse(
   };
 }
 
+export interface GroupMemberState {
+  id: string;
+  name: string;
+  domain: string;
+  state: string;
+}
+
+const ACTIVE_GROUP_STATES = new Set(["on", "open", "playing", "heat", "cool", "unlocked"]);
+
+function formatNameList(names: string[], language: Language): string {
+  if (names.length <= 1) return names[0] ?? "";
+  const conj = language === "nl" ? "en" : "and";
+  if (names.length === 2) return `${names[0]} ${conj} ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} ${conj} ${names[names.length - 1]}`;
+}
+
+export function formatGroupStatusResponse(
+  target: ExposedTarget,
+  members: GroupMemberState[],
+  language: Language
+): { title: string; subtitle: string; spoken: string } {
+  const name = target.name;
+  if (members.length === 0) {
+    if (language === "nl") {
+      return {
+        title: name,
+        subtitle: "Geen apparaten",
+        spoken: `Geen beschikbare apparaten in ${name}`
+      };
+    }
+    return {
+      title: name,
+      subtitle: "No devices",
+      spoken: `No available devices in ${name}`
+    };
+  }
+
+  const allLight =
+    target.id.startsWith("all:light") ||
+    target.id.startsWith("floor_light:") ||
+    target.id.startsWith("area_light:") ||
+    members.every((m) => m.domain === "light");
+  const allCover =
+    target.id === "all:cover" || members.every((m) => m.domain === "cover");
+
+  const active = members.filter((m) => ACTIVE_GROUP_STATES.has(m.state));
+
+  if (language === "nl") {
+    if (active.length === 0) {
+      return allCover
+        ? { title: name, subtitle: "Dicht", spoken: `${name} is dicht` }
+        : { title: name, subtitle: "Uit", spoken: `${name} staat uit` };
+    }
+    const singular = allLight ? "lamp" : allCover ? "gordijn" : "apparaat";
+    const plural = allLight ? "lampen" : allCover ? "gordijnen" : "apparaten";
+    const verbSg = allCover ? "is" : "staat";
+    const verbPl = allCover ? "zijn" : "staan";
+    const stateWord = allCover ? "open" : "aan";
+    const subtitle = `${active.length}/${members.length} ${stateWord}`;
+    const names = active.map((m) => m.name);
+
+    if (active.length === 1) {
+      return {
+        title: name,
+        subtitle,
+        spoken: `Er ${verbSg} 1 ${singular} ${stateWord}: ${names[0]}`
+      };
+    }
+    if (active.length <= 3) {
+      return {
+        title: name,
+        subtitle,
+        spoken: `Er ${verbPl} ${active.length} ${plural} ${stateWord}: ${formatNameList(names, "nl")}`
+      };
+    }
+    return {
+      title: name,
+      subtitle,
+      spoken: `Er ${verbPl} ${active.length} ${plural} ${stateWord}, waaronder ${formatNameList(names.slice(0, 3), "nl")}`
+    };
+  }
+
+  if (active.length === 0) {
+    return allCover
+      ? { title: name, subtitle: "Closed", spoken: `${name} is closed` }
+      : { title: name, subtitle: "Off", spoken: `${name} is off` };
+  }
+  const singular = allLight ? "light" : allCover ? "cover" : "device";
+  const plural = allLight ? "lights" : allCover ? "covers" : "devices";
+  const stateWord = allCover ? "open" : "on";
+  const subtitle = `${active.length}/${members.length} ${stateWord}`;
+  const names = active.map((m) => m.name);
+
+  if (active.length === 1) {
+    return {
+      title: name,
+      subtitle,
+      spoken: `1 ${singular} is ${stateWord}: ${names[0]}`
+    };
+  }
+  if (active.length <= 3) {
+    return {
+      title: name,
+      subtitle,
+      spoken: `${active.length} ${plural} are ${stateWord}: ${formatNameList(names, "en")}`
+    };
+  }
+  return {
+    title: name,
+    subtitle,
+    spoken: `${active.length} ${plural} are ${stateWord}, including ${formatNameList(names.slice(0, 3), "en")}`
+  };
+}
+
 export function formatFailureResponse(
   status: DecisionStatus,
   language: Language,

@@ -48,6 +48,21 @@ describe("HomeAssistantClient", () => {
         attributes: { friendly_name: "Staande lamp" }
       },
       {
+        entity_id: "light.hal",
+        state: "on",
+        attributes: { friendly_name: "Hal" }
+      },
+      {
+        entity_id: "light.wc_broken",
+        state: "unavailable",
+        attributes: { friendly_name: "WC" }
+      },
+      {
+        entity_id: "light.box3_screen",
+        state: "on",
+        attributes: { friendly_name: "BOX-3 Screen" }
+      },
+      {
         entity_id: "binary_sensor.achterdeur",
         state: "off",
         attributes: { friendly_name: "Achterdeur" }
@@ -85,14 +100,37 @@ describe("HomeAssistantClient", () => {
               result: [
                 {
                   entity_id: "light.woonkamer_staande_lamp",
-                  area_id: "woonkamer",
+                  device_id: "dev_wk",
                   aliases: ["schemerlamp"]
+                },
+                {
+                  entity_id: "light.hal",
+                  area_id: "hal"
+                },
+                {
+                  entity_id: "light.wc_broken",
+                  area_id: "hal"
+                },
+                {
+                  entity_id: "light.box3_screen",
+                  area_id: "woonkamer"
                 },
                 {
                   entity_id: "binary_sensor.achterdeur",
                   area_id: "hal"
                 }
               ]
+            })
+          );
+          return;
+        }
+        if (msg.type === "config/device_registry/list") {
+          ws.send(
+            JSON.stringify({
+              id: msg.id,
+              type: "result",
+              success: true,
+              result: [{ id: "dev_wk", area_id: "woonkamer", labels: ["sfeer"] }]
             })
           );
           return;
@@ -104,9 +142,31 @@ describe("HomeAssistantClient", () => {
               type: "result",
               success: true,
               result: [
-                { area_id: "woonkamer", name: "Woonkamer" },
-                { area_id: "hal", name: "Hal" }
+                { area_id: "woonkamer", name: "Woonkamer", floor_id: "beneden" },
+                { area_id: "hal", name: "Hal", floor_id: "beneden" }
               ]
+            })
+          );
+          return;
+        }
+        if (msg.type === "config/floor_registry/list") {
+          ws.send(
+            JSON.stringify({
+              id: msg.id,
+              type: "result",
+              success: true,
+              result: [{ floor_id: "beneden", name: "Beneden" }]
+            })
+          );
+          return;
+        }
+        if (msg.type === "config/label_registry/list") {
+          ws.send(
+            JSON.stringify({
+              id: msg.id,
+              type: "result",
+              success: true,
+              result: [{ label_id: "sfeer", name: "Sfeerverlichting" }]
             })
           );
           return;
@@ -141,7 +201,11 @@ describe("HomeAssistantClient", () => {
       });
     });
 
-    const cfg = HomerConfigSchema.parse({});
+    const cfg = HomerConfigSchema.parse({
+      entities: {
+        excludedEntityIds: ["light.box3_screen"]
+      }
+    });
     const client = new HomeAssistantClient({
       getConnection: () => ({
         mode: "standalone",
@@ -162,8 +226,12 @@ describe("HomeAssistantClient", () => {
     expect(exposed.map((t) => t.id)).toContain("light.woonkamer_staande_lamp");
     expect(exposed.map((t) => t.id)).toContain("binary_sensor.achterdeur");
     expect(exposed.map((t) => t.id)).toContain("area:woonkamer");
-    // Unexposed diagnostic sensors are excluded when preferHaExposed is true
+    expect(exposed.map((t) => t.id)).toContain("all:light");
+    expect(exposed.map((t) => t.id)).toContain("floor_light:beneden");
+    expect(exposed.map((t) => t.id)).toContain("label:sfeer");
+    // Unexposed diagnostic sensors and excluded screen backlight are omitted
     expect(exposed.map((t) => t.id)).not.toContain("sensor.diag_0");
+    expect(exposed.map((t) => t.id)).not.toContain("light.box3_screen");
 
     // Push live state_changed event
     expect(stateEventSubId).not.toBeNull();
@@ -206,7 +274,7 @@ describe("HomeAssistantClient", () => {
       target: { entity_id: "light.woonkamer_staande_lamp" }
     });
 
-    // Execute area turn_off command
+    // Execute area turn_off command (exposed-only resolution skips excluded light.box3_screen)
     await client.executeDecision({
       status: "ok",
       providerId: "jev",
@@ -219,9 +287,46 @@ describe("HomeAssistantClient", () => {
       rawLatencyMs: 110
     });
     expect(receivedServiceCalls[1]).toMatchObject({
-      domain: "homeassistant",
+      domain: "light",
       service: "turn_off",
-      target: { area_id: "woonkamer" }
+      target: { entity_id: ["light.woonkamer_staande_lamp"] }
+    });
+
+    // Execute global all:light turn_on (skips unavailable light.wc_broken & excluded light.box3_screen)
+    await client.executeDecision({
+      status: "ok",
+      providerId: "jev",
+      isCommandProbability: 0.99,
+      intentType: "control",
+      targetId: "all:light",
+      action: "turn_on",
+      level: null,
+      confidence: 0.95,
+      rawLatencyMs: 105
+    });
+    expect(receivedServiceCalls[2]).toMatchObject({
+      domain: "light",
+      service: "turn_on",
+      target: { entity_id: ["light.hal", "light.woonkamer_staande_lamp"] }
+    });
+
+    // Execute floor_light:beneden dim command
+    await client.executeDecision({
+      status: "ok",
+      providerId: "jev",
+      isCommandProbability: 0.99,
+      intentType: "control",
+      targetId: "floor_light:beneden",
+      action: "set_level",
+      level: 4,
+      confidence: 0.94,
+      rawLatencyMs: 102
+    });
+    expect(receivedServiceCalls[3]).toMatchObject({
+      domain: "light",
+      service: "turn_on",
+      service_data: { brightness_pct: 40 },
+      target: { entity_id: ["light.hal", "light.woonkamer_staande_lamp"] }
     });
   });
 });

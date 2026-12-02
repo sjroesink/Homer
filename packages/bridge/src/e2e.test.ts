@@ -80,11 +80,26 @@ describe("End-to-end simulated BOX-3 -> Wyoming STT -> Jev Decision API -> HA ->
               }
             })
           );
+        } else if (msg.type === "config/device_registry/list") {
+          ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: [] }));
+        } else if (msg.type === "config/floor_registry/list") {
+          ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: [] }));
+        } else if (msg.type === "config/label_registry/list") {
+          ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: [] }));
         } else if (msg.type === "subscribe_events") {
           ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: null }));
         } else if (msg.type === "call_service") {
           haServiceCalls.push(msg);
           ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: {} }));
+        } else if (typeof msg.id === "number") {
+          ws.send(
+            JSON.stringify({
+              id: msg.id,
+              type: "result",
+              success: false,
+              error: { code: "unknown_command", message: "Unknown command." }
+            })
+          );
         }
       });
     });

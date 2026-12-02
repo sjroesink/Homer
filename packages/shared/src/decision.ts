@@ -35,7 +35,7 @@ export const DecisionActionSchema = z.enum([
 ]);
 export type DecisionAction = z.infer<typeof DecisionActionSchema>;
 
-export const ExposedTargetKindSchema = z.enum(["entity", "area"]);
+export const ExposedTargetKindSchema = z.enum(["entity", "area", "group"]);
 export type ExposedTargetKind = z.infer<typeof ExposedTargetKindSchema>;
 
 export const ExposedTargetSchema = z.object({

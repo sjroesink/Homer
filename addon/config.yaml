@@ -1,6 +1,6 @@
 name: "Homer Voice Bridge"
 description: "Ultra-fast ESP32-S3-BOX-3 voice assistant & universal IR blaster powered by pluggable Decision APIs (Jev, OpenAI Decisions, Microsoft-Decision-1)"
-version: "0.3.4"
+version: "0.3.5"
 slug: "homer"
 url: "https://github.com/sjroesink/Homer"
 image: "ghcr.io/sjroesink/homer"

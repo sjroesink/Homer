@@ -20,6 +20,9 @@ describe("@homer/shared schemas", () => {
     expect(cfg.stt.activeProvider).toBe("wyoming");
     expect(cfg.tts.activeProvider).toBe("wyoming-piper");
     expect(cfg.entities.maxTargets).toBe(255);
+    expect(cfg.entities.includeGlobalGroups).toBe(true);
+    expect(cfg.entities.includeFloors).toBe(true);
+    expect(cfg.entities.includeLabels).toBe(true);
   });
 
   it("masks secrets without exposing raw keys", () => {
@@ -45,6 +48,21 @@ describe("@homer/shared schemas", () => {
       targets
     });
     expect(parsed.success).toBe(false);
+
+    const groupReq = DecisionRequestSchema.safeParse({
+      transcript: "Zet alle verlichting beneden aan",
+      targets: [
+        {
+          id: "floor_light:beneden",
+          kind: "group",
+          domain: "light",
+          name: "Verlichting Beneden",
+          aliases: ["Alle lampen beneden"],
+          description: "Alle verlichting op Beneden / lampen Beneden [group]"
+        }
+      ]
+    });
+    expect(groupReq.success).toBe(true);
   });
 
   it("validates DecisionResult and satellite protocol messages", () => {

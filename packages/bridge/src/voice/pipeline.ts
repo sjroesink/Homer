@@ -13,13 +13,16 @@ import { HaExecutionResult } from "../ha/client.js";
 import {
   formatControlResponse,
   formatFailureResponse,
-  formatStatusResponse
+  formatGroupStatusResponse,
+  formatStatusResponse,
+  GroupMemberState
 } from "./templates.js";
 import { SttProvider, SttSession, TtsProvider } from "./types.js";
 
 export interface HaAdapterForPipeline {
   getExposedTargets(): ExposedTarget[];
   getEntityState(entityId: string): HaEntityState | undefined;
+  getGroupMemberStates?(targetId: string): GroupMemberState[];
   executeDecision(decision: Parameters<import("../ha/client.js").HomeAssistantClient["executeDecision"]>[0]): Promise<HaExecutionResult>;
 }
 
@@ -171,8 +174,19 @@ export class VoicePipeline {
           };
         }
       } else if (decision.intentType === "status_query") {
-        const liveState = this.opts.ha.getEntityState(targetObj.id);
-        const msg = formatStatusResponse(targetObj, liveState, cfg.language);
+        const msg =
+          (targetObj.kind === "group" || targetObj.kind === "area") &&
+          this.opts.ha.getGroupMemberStates
+            ? formatGroupStatusResponse(
+                targetObj,
+                this.opts.ha.getGroupMemberStates(targetObj.id),
+                cfg.language
+              )
+            : formatStatusResponse(
+                targetObj,
+                this.opts.ha.getEntityState(targetObj.id),
+                cfg.language
+              );
         spoken = msg.spoken;
         feedback = {
           state: "success",

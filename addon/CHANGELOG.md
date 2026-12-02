@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5
+- **Global Domain, Floor, Area & Label Voice Groups**: say *"Zet alle verlichting aan"*, *"Zet alle verlichting beneden uit"*, *"Dim de lampen in de woonkamer"*, or *"Staan er nog lampen aan?"* — Homer now synthesizes virtual targets for global domains (`all:light`, `all:cover`, `all:climate`, `all:media_player`, `all:fan`, `all:switch`), Home Assistant Floors (`floor:*`, `floor_light:*`), Areas (`area:*`, `area_light:*`), and Labels (`label:*`).
+- **Device-Inherited Area & Label Resolution**: syncs Home Assistant's Device, Floor, and Label registries so the **Entities** table properly displays rooms & floors even when entities inherit their area from a parent device.
+- **Exposed-Only Safe Group Execution**: group commands only target checked/exposed and available entities (never accidentally toggling unchecked screen lights or `unavailable` devices), plus aggregate status replies in Dutch & English.
+- **Entities UI Enhancements**: filter/toggle virtual group targets with device counts and configure Global Groups, Floors, Areas, and Labels toggles directly in the Web UI.
+
 ## 0.3.4
 - **ESP32-S3-BOX-3 Microphone Fix (`v0.3.4`)**: call `esp_codec_dev_set_in_gain(36 dB)` *after* `esp_codec_dev_open()` (fixes 0 dB silent mic bug that caused Whisper to hear `"MUZIEK"` and prevented wake words from firing), disable AFE BSS distortion (`se_init = false`), and tune VAD to `VAD_MODE_1`.
 - **Show STT Transcript on BOX-3 Screen**: immediately displays what Whisper heard (`"..."`) while routing and keeps it visible alongside Homer's answer for 6 seconds.

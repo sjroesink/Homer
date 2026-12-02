@@ -40,8 +40,8 @@ export interface DecisionProvider {
 }
 
 export const ACTION_CRITERIA: Record<DecisionAction, string> = {
-  turn_on: "Turn a light, switch, fan, media player, or area on",
-  turn_off: "Turn a light, switch, fan, media player, or area off",
+  turn_on: "Turn a light, switch, fan, media player, area, floor, or group on",
+  turn_off: "Turn a light, switch, fan, media player, area, floor, or group off",
   toggle: "Toggle the current on/off state",
   set_level: "Dim, brighten, or set brightness/position/volume/fan percentage",
   set_temperature: "Set thermostat or climate target temperature",
@@ -70,7 +70,7 @@ export const LEVEL_SCALE: string[] = [
 
 export function buildDecisionQuestions(req: DecisionRequest): DecisionQuestionSet {
   const targetCriteria: Record<string, string> = {
-    none: "No matching device, sensor, or area"
+    none: "No matching device, sensor, area, floor, or group"
   };
 
   // Cap at 254 entities + "none" = 255 max options for System One choice limits
@@ -83,14 +83,14 @@ export function buildDecisionQuestions(req: DecisionRequest): DecisionQuestionSe
     isCommandInstructions:
       "Is this utterance an intentional smart-home device control command or home status question (and not background chatter or noise)?",
     intentInstructions:
-      "Classify whether the user wants to control a Home Assistant device/area, query the current status of an entity, or neither.",
+      "Classify whether the user wants to control a Home Assistant device, area, floor, or group, query the current status of an entity or group, or neither.",
     intentCriteria: {
-      control: "User wants to change the state of a device, scene, script, or area",
-      status_query: "User is asking about the current state, temperature, or open/closed status",
+      control: "User wants to change the state of a device, scene, script, area, floor, or group",
+      status_query: "User is asking about the current state, temperature, or open/closed status of a device or group",
       none: "Not a smart-home command or status question"
     },
     targetInstructions:
-      "Select the single Home Assistant entity or area the user is referring to, or 'none' if unclear.",
+      "Select the single Home Assistant entity, area, floor, or group (e.g. 'all:light' for all lights, 'floor_light:*' for lights on a floor, 'area_light:*' for lights in a room, 'label:*' for a label) the user is referring to, or 'none' if unclear.",
     targetCriteria,
     actionInstructions: "Select the exact smart-home action requested by the user.",
     actionCriteria: ACTION_CRITERIA,

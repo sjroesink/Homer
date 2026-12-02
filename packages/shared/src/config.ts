@@ -123,6 +123,9 @@ export const TtsConfigSchema = z.object({
 export const EntityExposureConfigSchema = z.object({
   maxTargets: z.number().int().min(1).max(255).default(255),
   includeAreas: z.boolean().default(true),
+  includeGlobalGroups: z.boolean().default(true),
+  includeFloors: z.boolean().default(true),
+  includeLabels: z.boolean().default(true),
   preferHaExposed: z.boolean().default(true),
   allowedDomains: z
     .array(z.string())

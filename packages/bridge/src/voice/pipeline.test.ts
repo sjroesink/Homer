@@ -211,4 +211,74 @@ describe("VoicePipeline", () => {
     expect(uiConfirmed).toBe(true);
     expect(warnings.some((w) => w.includes("Piper unreachable"))).toBe(true);
   });
+
+  it("answers aggregate group status queries cleanly in Dutch when lights are on or all off", async () => {
+    const groupTargets: ExposedTarget[] = [
+      ...TARGETS,
+      {
+        id: "all:light",
+        kind: "group",
+        domain: "group",
+        name: "Alle verlichting",
+        aliases: ["all lights"],
+        description: "Alle verlichting / All lights [group] (3 devices)"
+      }
+    ];
+
+    const mockDecision: DecisionProvider = {
+      id: "jev",
+      async evaluate() {
+        return {
+          isCommandProbability: 0.96,
+          intentType: "status_query",
+          targetId: "all:light",
+          action: "query_state",
+          level: null,
+          confidence: 0.94
+        };
+      }
+    };
+
+    let memberStates = [
+      { id: "light.hal", name: "Hal", domain: "light", state: "on" },
+      { id: "light.kantoor", name: "Kantoor", domain: "light", state: "on" },
+      { id: "light.woonkamer", name: "Woonkamer", domain: "light", state: "off" }
+    ];
+
+    const cfg = HomerConfigSchema.parse({ language: "nl" });
+    const pipeline = new VoicePipeline({
+      getConfig: () => cfg,
+      ha: {
+        getExposedTargets: () => groupTargets,
+        getEntityState: () => undefined,
+        getGroupMemberStates: () => memberStates,
+        async executeDecision() {
+          throw new Error("Should not call HA service for group status_query");
+        }
+      },
+      decisionRouter: new DecisionRouter([mockDecision]),
+      sttProviders: [],
+      ttsProviders: []
+    });
+
+    const feedbackList: string[] = [];
+    const traceOn = await pipeline.processTextCommand({
+      transcript: "Staan er nog lampen aan?",
+      source: "test-console",
+      onImmediateFeedback: (fb) => feedbackList.push(`${fb.title}|${fb.subtitle}`)
+    });
+
+    expect(traceOn.responseText).toBe("Er staan 2 lampen aan: Hal en Kantoor");
+    expect(feedbackList[0]).toBe("Alle verlichting|2/3 aan");
+
+    memberStates = memberStates.map((m) => ({ ...m, state: "off" }));
+    const traceOff = await pipeline.processTextCommand({
+      transcript: "Staan er nog lampen aan?",
+      source: "test-console",
+      onImmediateFeedback: (fb) => feedbackList.push(`${fb.title}|${fb.subtitle}`)
+    });
+
+    expect(traceOff.responseText).toBe("Alle verlichting staat uit");
+    expect(feedbackList[1]).toBe("Alle verlichting|Uit");
+  });
 });

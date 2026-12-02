@@ -2,12 +2,17 @@ import WebSocket from "ws";
 import { DecisionResult, ExposedTarget, HomerConfig } from "@homer/shared";
 import { EffectiveHaConnection } from "../config/store.js";
 import {
+  CatalogBuildResult,
   EntityInventoryItem,
   HaAreaRegistryEntry,
+  HaDeviceRegistryEntry,
   HaEntityRegistryEntry,
   HaEntityState,
+  HaFloorRegistryEntry,
+  HaLabelRegistryEntry,
   buildExposedCatalog,
-  getEntityDomain
+  getEntityDomain,
+  isGroupTargetId
 } from "./catalog.js";
 
 interface PendingCommand {
@@ -47,7 +52,10 @@ export class HomeAssistantClient {
 
   private states = new Map<string, HaEntityState>();
   private entityRegistry = new Map<string, HaEntityRegistryEntry>();
+  private deviceRegistry = new Map<string, HaDeviceRegistryEntry>();
   private areaRegistry = new Map<string, HaAreaRegistryEntry>();
+  private floorRegistry = new Map<string, HaFloorRegistryEntry>();
+  private labelRegistry = new Map<string, HaLabelRegistryEntry>();
   private haExposedIds = new Set<string>();
 
   constructor(opts: HomeAssistantClientOptions) {
@@ -87,24 +95,51 @@ export class HomeAssistantClient {
     return [...this.states.values()];
   }
 
-  public getExposedTargets(): ExposedTarget[] {
+  private buildCatalog(): CatalogBuildResult {
     return buildExposedCatalog({
       states: this.states,
       entityRegistry: this.entityRegistry,
+      deviceRegistry: this.deviceRegistry,
       areaRegistry: this.areaRegistry,
-      haExposedIds: this.haExposedIds,
-      config: this.opts.getEntityConfig()
-    }).exposed;
-  }
-
-  public getInventory(): { exposed: ExposedTarget[]; inventory: EntityInventoryItem[] } {
-    return buildExposedCatalog({
-      states: this.states,
-      entityRegistry: this.entityRegistry,
-      areaRegistry: this.areaRegistry,
+      floorRegistry: this.floorRegistry,
+      labelRegistry: this.labelRegistry,
       haExposedIds: this.haExposedIds,
       config: this.opts.getEntityConfig()
     });
+  }
+
+  public getExposedTargets(): ExposedTarget[] {
+    return this.buildCatalog().exposed;
+  }
+
+  public getInventory(): { exposed: ExposedTarget[]; inventory: EntityInventoryItem[] } {
+    const { exposed, inventory } = this.buildCatalog();
+    return { exposed, inventory };
+  }
+
+  public getGroupMemberStates(
+    targetId: string
+  ): Array<{ id: string; name: string; domain: string; state: string }> {
+    const catalog = this.buildCatalog();
+    const memberIds = catalog.groupMembers.get(targetId) ?? [];
+    const results: Array<{ id: string; name: string; domain: string; state: string }> = [];
+    for (const id of memberIds) {
+      const st = this.states.get(id);
+      if (!st || st.state === "unavailable" || st.state === "unknown") continue;
+      const reg = this.entityRegistry.get(id);
+      const name =
+        reg?.name ||
+        (typeof st.attributes.friendly_name === "string" ? st.attributes.friendly_name : "") ||
+        reg?.original_name ||
+        id;
+      results.push({
+        id,
+        name,
+        domain: getEntityDomain(id),
+        state: st.state
+      });
+    }
+    return results;
   }
 
   public async callService(
@@ -138,12 +173,43 @@ export class HomeAssistantClient {
       throw new Error("Decision is not an executable control command");
     }
 
-    const isArea = decision.targetId.startsWith("area:");
-    const target: Record<string, unknown> = isArea
-      ? { area_id: decision.targetId.slice("area:".length) }
-      : { entity_id: decision.targetId };
+    if (isGroupTargetId(decision.targetId)) {
+      const members = this.getGroupMemberStates(decision.targetId);
+      let filtered = members;
+      if (decision.action === "set_temperature") {
+        filtered = members.filter((m) => m.domain === "climate");
+      } else if (decision.action === "open" || decision.action === "close") {
+        const coversOrLocks = members.filter((m) => m.domain === "cover" || m.domain === "lock");
+        if (coversOrLocks.length > 0) filtered = coversOrLocks;
+      } else if (decision.action === "set_level") {
+        const lights = members.filter((m) => m.domain === "light");
+        if (lights.length > 0) {
+          filtered = lights;
+        } else {
+          const levelDomains = members.filter(
+            (m) => m.domain === "cover" || m.domain === "fan" || m.domain === "media_player"
+          );
+          if (levelDomains.length > 0) filtered = levelDomains;
+        }
+      }
 
-    const entityDomain = isArea ? "homeassistant" : getEntityDomain(decision.targetId);
+      if (filtered.length === 0) {
+        throw new Error(`No available exposed devices in ${decision.targetId}`);
+      }
+
+      const uniqueDomains = new Set(filtered.map((m) => m.domain));
+      const serviceDomain = uniqueDomains.size === 1 ? [...uniqueDomains][0]! : "homeassistant";
+      const entityIds = filtered.map((m) => m.id);
+      const { domain, service, serviceData } = mapActionToService(
+        serviceDomain,
+        decision.action,
+        decision.level
+      );
+      return this.callService(domain, service, serviceData, { entity_id: entityIds });
+    }
+
+    const target: Record<string, unknown> = { entity_id: decision.targetId };
+    const entityDomain = getEntityDomain(decision.targetId);
     const { domain, service, serviceData } = mapActionToService(
       entityDomain,
       decision.action,
@@ -244,7 +310,10 @@ export class HomeAssistantClient {
     }
     if (
       event.event_type === "entity_registry_updated" ||
-      event.event_type === "area_registry_updated"
+      event.event_type === "device_registry_updated" ||
+      event.event_type === "area_registry_updated" ||
+      event.event_type === "floor_registry_updated" ||
+      event.event_type === "label_registry_updated"
     ) {
       void this.refreshRegistries();
     }
@@ -262,7 +331,19 @@ export class HomeAssistantClient {
         }).catch(() => undefined),
         this.sendCommand({
           type: "subscribe_events",
+          event_type: "device_registry_updated"
+        }).catch(() => undefined),
+        this.sendCommand({
+          type: "subscribe_events",
           event_type: "area_registry_updated"
+        }).catch(() => undefined),
+        this.sendCommand({
+          type: "subscribe_events",
+          event_type: "floor_registry_updated"
+        }).catch(() => undefined),
+        this.sendCommand({
+          type: "subscribe_events",
+          event_type: "label_registry_updated"
         }).catch(() => undefined)
       ]);
 
@@ -281,9 +362,12 @@ export class HomeAssistantClient {
   }
 
   private async refreshRegistries(): Promise<void> {
-    const [entitiesRes, areasRes, exposedRes] = await Promise.all([
+    const [entitiesRes, devicesRes, areasRes, floorsRes, labelsRes, exposedRes] = await Promise.all([
       this.sendCommand({ type: "config/entity_registry/list" }).catch(() => []),
+      this.sendCommand({ type: "config/device_registry/list" }).catch(() => []),
       this.sendCommand({ type: "config/area_registry/list" }).catch(() => []),
+      this.sendCommand({ type: "config/floor_registry/list" }).catch(() => []),
+      this.sendCommand({ type: "config/label_registry/list" }).catch(() => []),
       this.sendCommand({ type: "homeassistant/expose_entity/list" }).catch(() => null)
     ]);
 
@@ -296,11 +380,38 @@ export class HomeAssistantClient {
       }
     }
 
+    if (Array.isArray(devicesRes)) {
+      this.deviceRegistry.clear();
+      for (const device of devicesRes as HaDeviceRegistryEntry[]) {
+        if (device?.id) {
+          this.deviceRegistry.set(device.id, device);
+        }
+      }
+    }
+
     if (Array.isArray(areasRes)) {
       this.areaRegistry.clear();
       for (const area of areasRes as HaAreaRegistryEntry[]) {
         if (area?.area_id) {
           this.areaRegistry.set(area.area_id, area);
+        }
+      }
+    }
+
+    if (Array.isArray(floorsRes)) {
+      this.floorRegistry.clear();
+      for (const floor of floorsRes as HaFloorRegistryEntry[]) {
+        if (floor?.floor_id) {
+          this.floorRegistry.set(floor.floor_id, floor);
+        }
+      }
+    }
+
+    if (Array.isArray(labelsRes)) {
+      this.labelRegistry.clear();
+      for (const label of labelsRes as HaLabelRegistryEntry[]) {
+        if (label?.label_id) {
+          this.labelRegistry.set(label.label_id, label);
         }
       }
     }

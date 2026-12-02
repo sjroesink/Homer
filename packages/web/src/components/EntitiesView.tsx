@@ -39,10 +39,31 @@ export function EntitiesView({ config, onConfigUpdated }: EntitiesViewProps) {
       return (
         item.name.toLowerCase().includes(q) ||
         item.id.toLowerCase().includes(q) ||
-        (item.areaName?.toLowerCase().includes(q) ?? false)
+        (item.areaName?.toLowerCase().includes(q) ?? false) ||
+        (item.floorName?.toLowerCase().includes(q) ?? false) ||
+        (item.labels?.some((l) => l.toLowerCase().includes(q)) ?? false)
       );
     });
   }, [data, search, domainFilter]);
+
+  const toggleGroupSetting = async (
+    key: "includeGlobalGroups" | "includeFloors" | "includeAreas" | "includeLabels",
+    currentValue: boolean
+  ) => {
+    if (!config) return;
+    setBusy(true);
+    try {
+      const nextCfg = await homerApi.updateConfig({
+        entities: {
+          [key]: !currentValue
+        }
+      });
+      onConfigUpdated(nextCfg);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const toggleEntity = async (entityId: string, currentlyExposed: boolean) => {
     if (!config) return;
@@ -100,10 +121,62 @@ export function EntitiesView({ config, onConfigUpdated }: EntitiesViewProps) {
         </div>
       </div>
 
+      {config && (
+        <div
+          className="row"
+          style={{ gap: 16, flexWrap: "wrap", marginBottom: 14, fontSize: 13 }}
+        >
+          <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={config.entities.includeGlobalGroups}
+              onChange={() =>
+                void toggleGroupSetting("includeGlobalGroups", config.entities.includeGlobalGroups)
+              }
+            />
+            <span>Global groups (all lights, covers...)</span>
+          </label>
+          <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={config.entities.includeFloors}
+              onChange={() =>
+                void toggleGroupSetting("includeFloors", config.entities.includeFloors)
+              }
+            />
+            <span>Floors (HA Floors)</span>
+          </label>
+          <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={config.entities.includeAreas}
+              onChange={() =>
+                void toggleGroupSetting("includeAreas", config.entities.includeAreas)
+              }
+            />
+            <span>Areas &amp; room lights</span>
+          </label>
+          <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={config.entities.includeLabels}
+              onChange={() =>
+                void toggleGroupSetting("includeLabels", config.entities.includeLabels)
+              }
+            />
+            <span>HA Labels</span>
+          </label>
+        </div>
+      )}
+
       <div className="grid-2" style={{ marginBottom: 12 }}>
         <input
           type="text"
-          placeholder="Search entity name, area, or id..."
+          placeholder="Search entity, group, area, floor, or label..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -123,7 +196,7 @@ export function EntitiesView({ config, onConfigUpdated }: EntitiesViewProps) {
             <th>Exposed</th>
             <th>Name</th>
             <th>Target ID</th>
-            <th>Area</th>
+            <th>Area / Floor</th>
             <th>State</th>
           </tr>
         </thead>
@@ -137,24 +210,36 @@ export function EntitiesView({ config, onConfigUpdated }: EntitiesViewProps) {
               </td>
             </tr>
           ) : (
-            filtered.slice(0, 150).map((item) => (
-              <tr key={item.id}>
-                <td>
-                  <input
-                    type="checkbox"
-                    disabled={busy}
-                    checked={item.exposed}
-                    onChange={() => void toggleEntity(item.id, item.exposed)}
-                  />
-                </td>
-                <td>{item.name}</td>
-                <td className="mono">{item.id}</td>
-                <td className="muted">{item.areaName ?? "—"}</td>
-                <td>
-                  <span className="badge mono">{item.state ?? "area"}</span>
-                </td>
-              </tr>
-            ))
+            filtered.slice(0, 300).map((item) => {
+              const areaLabel =
+                item.areaName && item.floorName && item.areaName !== item.floorName
+                  ? `${item.areaName} (${item.floorName})`
+                  : item.areaName ?? item.floorName ?? "—";
+              const stateBadge =
+                item.kind === "entity"
+                  ? item.state ?? "unknown"
+                  : typeof item.memberCount === "number"
+                    ? `${item.memberCount} devices`
+                    : item.kind;
+              return (
+                <tr key={item.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={item.exposed}
+                      onChange={() => void toggleEntity(item.id, item.exposed)}
+                    />
+                  </td>
+                  <td>{item.name}</td>
+                  <td className="mono">{item.id}</td>
+                  <td className="muted">{areaLabel}</td>
+                  <td>
+                    <span className="badge mono">{stateBadge}</span>
+                  </td>
+                </tr>
+              );
+            })
           )}
         </tbody>
       </table>

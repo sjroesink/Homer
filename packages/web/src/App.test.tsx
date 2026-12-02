@@ -75,6 +75,9 @@ describe("Homer Web UI components", () => {
           entities: {
             maxTargets: 255,
             includeAreas: true,
+            includeGlobalGroups: true,
+            includeFloors: true,
+            includeLabels: true,
             preferHaExposed: true,
             allowedDomains: ["light"],
             includedEntityIds: [],
