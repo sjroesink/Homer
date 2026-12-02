@@ -17,4 +17,4 @@
 ## 4. Entities Web UI & Integration Verification (`@homer/web` & Monorepo)
 
 - [x] 4.1 Update `packages/web/src/api/client.ts` and `packages/web/src/components/EntitiesView.tsx` to display device-resolved areas, filter/toggle virtual group targets (`group` / `area`) alongside individual entities, and expose `includeGlobalGroups` / `includeFloors` / `includeLabels` toggles; verify `pnpm --filter @homer/web typecheck && pnpm --filter @homer/web test && pnpm --filter @homer/web build` succeeds.
-- [ ] 4.2 Run full monorepo verification (`pnpm --filter @homer/shared build && pnpm -r typecheck && pnpm -r test && pnpm -r build`), bump HA App version in `addon/config.yaml` + `addon/CHANGELOG.md` + `packages/shared/src/index.ts`, push to `main`, and verify the CI Docker publish succeeds cleanly.
+- [x] 4.2 Run full monorepo verification (`pnpm --filter @homer/shared build && pnpm -r typecheck && pnpm -r test && pnpm -r build`), bump HA App version in `addon/config.yaml` + `addon/CHANGELOG.md` + `packages/shared/src/index.ts`, push to `main`, and verify the CI Docker publish succeeds cleanly.
