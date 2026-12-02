@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Verbinden met Homer",
+        "description": "Registreer Homer als eigen spraakassistent (Conversatie-agent) in Home Assistant Assist. Als Homer als Home Assistant App (Add-on) draait, gebruik dan http://localhost:3156 of http://<je-ha-ip>:3156.",
+        "data": {
+          "name": "Naam van assistent",
+          "url": "Homer URL",
+          "api_token": "API / Satellite Token (optioneel)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Kon niet verbinden met Homer (/api/health mislukt). Controleer de URL en of de Homer App draait.",
+      "invalid_auth": "Ongeldige Homer API-token.",
+      "unknown": "Onverwachte fout bij het verbinden met Homer."
+    },
+    "abort": {
+      "already_configured": "Deze Homer-instantie is al geconfigureerd."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Homer Instellingen",
+        "data": {
+          "url": "Homer URL",
+          "api_token": "API / Satellite Token (optioneel)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Kon niet verbinden met Homer.",
+      "invalid_auth": "Ongeldige Homer API-token.",
+      "unknown": "Onverwachte fout."
+    }
+  }
+}

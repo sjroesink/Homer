@@ -299,6 +299,21 @@ export class ConfigStore {
         }
       };
     }
+    if (
+      typeof options.mqtt_enabled === "boolean" ||
+      typeof options.mqtt_url === "string" ||
+      typeof options.mqtt_username === "string" ||
+      typeof options.mqtt_password === "string"
+    ) {
+      mapped.mqtt = {
+        ...(typeof options.mqtt_enabled === "boolean" ? { enabled: options.mqtt_enabled } : {}),
+        ...(typeof options.mqtt_url === "string" && options.mqtt_url.trim()
+          ? { url: options.mqtt_url.trim() }
+          : {}),
+        ...(typeof options.mqtt_username === "string" ? { username: options.mqtt_username } : {}),
+        ...(typeof options.mqtt_password === "string" ? { password: options.mqtt_password } : {})
+      };
+    }
     return mapped;
   }
 

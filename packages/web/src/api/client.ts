@@ -48,7 +48,9 @@ export interface HaEntitiesResponse {
 
 export function resolveRelativeUrl(subPath: string): string {
   const clean = subPath.replace(/^\/+/, "");
-  return new URL(clean, window.location.href).toString();
+  const hrefNoQuery = window.location.href.split(/[?#]/)[0] ?? window.location.href;
+  const base = hrefNoQuery.endsWith("/") ? hrefNoQuery : `${hrefNoQuery}/`;
+  return new URL(clean, base).toString();
 }
 
 export function resolveWebSocketUrl(subPath: string): string {

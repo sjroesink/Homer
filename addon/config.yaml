@@ -1,29 +1,38 @@
 name: "Homer Voice Bridge"
-description: "Ultra-fast ESP32-S3-BOX-3 voice assistant powered by pluggable Decision APIs (Jev, OpenAI Decisions, Microsoft-Decision-1)"
-version: "0.1.0"
+description: "Ultra-fast ESP32-S3-BOX-3 voice assistant & universal IR blaster powered by pluggable Decision APIs (Jev, OpenAI Decisions, Microsoft-Decision-1)"
+version: "0.3.3"
 slug: "homer"
+url: "https://github.com/sjroesink/Homer"
+image: "ghcr.io/sjroesink/homer"
 init: false
 arch:
   - amd64
-  - aarch64
 homeassistant_api: true
 ingress: true
 ingress_port: 3000
 panel_icon: "mdi:lightning-bolt-circle"
 panel_title: "Homer"
 ports:
-  3000/tcp: 3000
+  3000/tcp: 3156
 ports_description:
-  3000/tcp: "Homer Web UI & BOX-3 Satellite WebSocket"
+  3000/tcp: "Homer API & ESP32-S3-BOX-3 Satellite WebSocket"
 options:
   language: "nl"
   wyoming_stt_host: "core-whisper"
   wyoming_stt_port: 10300
   wyoming_tts_host: "core-piper"
   wyoming_tts_port: 10200
+  mqtt_enabled: true
+  mqtt_url: "mqtt://core-mosquitto:1883"
+  mqtt_username: ""
+  mqtt_password: ""
 schema:
   language: "list(nl|en)"
   wyoming_stt_host: "str"
   wyoming_stt_port: "port"
   wyoming_tts_host: "str"
   wyoming_tts_port: "port"
+  mqtt_enabled: "bool"
+  mqtt_url: "str"
+  mqtt_username: "str?"
+  mqtt_password: "password?"

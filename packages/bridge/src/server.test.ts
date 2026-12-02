@@ -123,6 +123,27 @@ describe("Homer Fastify HTTP & WebSocket server", () => {
     expect(trace.action).toBe("turn_on");
     expect(trace.executed).toBe(false);
 
+    haClient.executeDecision = async () => ({
+      executed: true,
+      domain: "light",
+      service: "turn_on",
+      serviceData: {},
+      target: { entity_id: "light.keuken" },
+      latencyMs: 8
+    });
+    const assistRes = await bundle.app.inject({
+      method: "POST",
+      url: "/api/assist",
+      payload: { text: "Keukenlamp aan", language: "nl", conversationId: "conv-1" }
+    });
+    expect(assistRes.statusCode).toBe(200);
+    const assistBody = assistRes.json();
+    expect(assistBody.status).toBe("ok");
+    expect(assistBody.executed).toBe(true);
+    expect(assistBody.targetId).toBe("light.keuken");
+    expect(assistBody.conversationId).toBe("conv-1");
+    expect(assistBody.responseText).toContain("Keukenlamp");
+
     const manifestRes = await bundle.app.inject({ method: "GET", url: "/api/firmware/manifest" });
     expect(manifestRes.statusCode).toBe(200);
     expect(manifestRes.json().available).toBe(true);

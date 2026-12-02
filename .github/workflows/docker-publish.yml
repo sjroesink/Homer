@@ -75,6 +75,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Read Add-on version
+        id: addon_ver
+        run: |
+          VER=$(grep -E '^version:' addon/config.yaml | sed -E 's/^version:[[:space:]]*"?([^"]+)"?/\1/' | tr -d '\r')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Publishing Docker tags: latest, $VER"
+
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -82,6 +89,7 @@ jobs:
           images: ghcr.io/sjroesink/homer
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ steps.addon_ver.outputs.version }},enable={{is_default_branch}}
             type=sha,prefix=sha-
 
       - name: Build and push Docker image

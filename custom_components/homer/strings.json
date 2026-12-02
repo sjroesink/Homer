@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Homer",
+        "description": "Register Homer as a Home Assistant Assist conversation agent. When running Homer as a Home Assistant App (Add-on), use http://localhost:3156 or http://<your-ha-ip>:3156.",
+        "data": {
+          "name": "Assistant Name",
+          "url": "Homer URL",
+          "api_token": "API / Satellite Token (optional)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to Homer (/api/health failed). Check the URL and make sure the Homer App is running.",
+      "invalid_auth": "Invalid Homer API token.",
+      "unknown": "Unexpected error while connecting to Homer."
+    },
+    "abort": {
+      "already_configured": "This Homer instance is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Homer Settings",
+        "data": {
+          "url": "Homer URL",
+          "api_token": "API / Satellite Token (optional)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to Homer.",
+      "invalid_auth": "Invalid Homer API token.",
+      "unknown": "Unexpected error."
+    }
+  }
+}

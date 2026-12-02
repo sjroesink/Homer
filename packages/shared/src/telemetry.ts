@@ -22,7 +22,7 @@ export type PipelineLatency = z.infer<typeof PipelineLatencySchema>;
 export const PipelineTraceSchema = z.object({
   id: z.string().min(1),
   timestamp: z.string(),
-  source: z.enum(["satellite", "test-console"]),
+  source: z.enum(["satellite", "test-console", "ha-assist"]),
   satelliteId: z.string().optional(),
   satelliteName: z.string().optional(),
   dryRun: z.boolean().default(false),
@@ -90,6 +90,27 @@ export const TestCommandRequestSchema = z.object({
   providerOverride: DecisionProviderIdSchema.optional()
 });
 export type TestCommandRequest = z.infer<typeof TestCommandRequestSchema>;
+
+export const AssistRequestSchema = z.object({
+  text: z.string().min(1),
+  language: z.string().optional(),
+  conversationId: z.string().nullable().optional(),
+  deviceId: z.string().nullable().optional()
+});
+export type AssistRequest = z.infer<typeof AssistRequestSchema>;
+
+export const AssistResponseSchema = z.object({
+  responseText: z.string(),
+  status: DecisionStatusSchema,
+  executed: z.boolean(),
+  intentType: DecisionIntentTypeSchema,
+  targetId: z.string().nullable(),
+  targetName: z.string().nullable(),
+  action: DecisionActionSchema,
+  latencyMs: z.number().nonnegative(),
+  conversationId: z.string().optional()
+});
+export type AssistResponse = z.infer<typeof AssistResponseSchema>;
 
 export const HealthResponseSchema = z.object({
   ok: z.boolean(),

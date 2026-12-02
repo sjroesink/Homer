@@ -42,7 +42,9 @@ describe("ConfigStore", () => {
         wyoming_stt_host: "core-whisper",
         wyoming_stt_port: 10300,
         wyoming_tts_host: "core-piper",
-        wyoming_tts_port: 10200
+        wyoming_tts_port: 10200,
+        mqtt_enabled: true,
+        mqtt_url: "mqtt://core-mosquitto:1883"
       })
     );
 
@@ -62,6 +64,8 @@ describe("ConfigStore", () => {
     expect(store.getConfig().language).toBe("en");
     expect(store.getConfig().stt.wyoming.host).toBe("core-whisper");
     expect(store.getConfig().tts.wyomingPiper.host).toBe("core-piper");
+    expect(store.getConfig().mqtt.enabled).toBe(true);
+    expect(store.getConfig().mqtt.url).toBe("mqtt://core-mosquitto:1883");
   });
 
   it("persists updates to config.json and redacts secrets in public config", () => {

@@ -6,6 +6,8 @@ import websocket from "@fastify/websocket";
 import Fastify, { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import {
+  AssistRequestSchema,
+  AssistResponse,
   BridgeDashboardStateMessage,
   DashboardTileState,
   FirmwareManifest,
@@ -661,6 +663,45 @@ export async function createHomerServer(
     });
 
     return trace;
+  });
+
+  app.post("/api/assist", async (request, reply) => {
+    const expectedToken = configStore.getConfig().satelliteAuthToken.trim();
+    if (expectedToken) {
+      const auth = String(request.headers.authorization ?? "");
+      const provided = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (provided !== expectedToken) {
+        return reply.status(401).send({ error: "Invalid Homer API token" });
+      }
+    }
+
+    const parsed = AssistRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues.map((i) => i.message).join("; ")
+      });
+    }
+
+    const trace = await pipeline.processTextCommand({
+      transcript: parsed.data.text,
+      source: "ha-assist",
+      dryRun: false,
+      satelliteId: parsed.data.deviceId ?? undefined,
+      satelliteName: "Home Assistant Assist"
+    });
+
+    const resp: AssistResponse = {
+      responseText: trace.responseText,
+      status: trace.decisionStatus,
+      executed: trace.executed,
+      intentType: trace.intentType,
+      targetId: trace.targetId,
+      targetName: trace.targetName,
+      action: trace.action,
+      latencyMs: trace.latency.actionTotalMs,
+      conversationId: parsed.data.conversationId ?? trace.id
+    };
+    return resp;
   });
 
   app.get("/api/firmware/manifest", async (): Promise<FirmwareManifest> => {

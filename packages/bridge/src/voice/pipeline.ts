@@ -33,7 +33,7 @@ export interface ImmediateFeedbackPayload {
 
 export interface ProcessTextCommandParams {
   transcript: string;
-  source: "satellite" | "test-console";
+  source: "satellite" | "test-console" | "ha-assist";
   dryRun?: boolean;
   providerOverride?: DecisionProviderId;
   satelliteId?: string;

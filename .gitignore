@@ -9,3 +9,5 @@ firmware/managed_components/
 firmware/sdkconfig
 firmware/sdkconfig.old
 *.log
+__pycache__/
+*.pyc

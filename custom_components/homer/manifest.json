@@ -1,0 +1,13 @@
+{
+  "domain": "homer",
+  "name": "Homer",
+  "codeowners": ["@sjroesink"],
+  "config_flow": true,
+  "dependencies": ["conversation"],
+  "documentation": "https://github.com/sjroesink/Homer",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/sjroesink/Homer/issues",
+  "requirements": [],
+  "version": "0.3.3"
+}
