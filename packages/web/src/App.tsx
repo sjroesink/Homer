@@ -6,8 +6,7 @@ import {
   Mic,
   Radio,
   Sliders,
-  Tv,
-  Zap
+  Tv
 } from "lucide-react";
 import {
   HOMER_VERSION,
@@ -55,9 +54,13 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-logo">
-            <Zap size={18} />
-          </div>
+          <img
+            src="favicon.png"
+            alt="Homer"
+            width={34}
+            height={34}
+            style={{ borderRadius: 8, display: "block" }}
+          />
           <div>
             <h1>Homer</h1>
             <span>ESP32-S3-BOX-3 · Decision API Assistant · v{HOMER_VERSION}</span>

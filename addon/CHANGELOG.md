@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.8
+- **Homer Brand Icon & Logo**: added custom Home Assistant local brand icons (`custom_components/homer/brand/icon.png`, `icon@2x.png`, `logo.png`, `logo@2x.png`), Home Assistant App icons (`addon/icon.png`, `addon/logo.png`), and Web UI favicon.
+
 ## 0.3.7
 - **Fix 1-Click Integration Install Button**: omit `Content-Type: application/json` header on bodyless requests in the Web UI (`fetchJson`) and send `{}` on `POST /api/ha/integration/install`, fixing Fastify's `FST_ERR_CTP_EMPTY_JSON_BODY` HTTP 400 error.
 
