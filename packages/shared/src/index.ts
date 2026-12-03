@@ -1,4 +1,4 @@
-export const HOMER_VERSION = "0.3.6";
+export const HOMER_VERSION = "0.3.7";
 
 export * from "./decision.js";
 export * from "./config.js";

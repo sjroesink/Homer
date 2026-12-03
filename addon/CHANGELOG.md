@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.7
+- **Fix 1-Click Integration Install Button**: omit `Content-Type: application/json` header on bodyless requests in the Web UI (`fetchJson`) and send `{}` on `POST /api/ha/integration/install`, fixing Fastify's `FST_ERR_CTP_EMPTY_JSON_BODY` HTTP 400 error.
+
 ## 0.3.6
 - **Home Assistant Assist STT & TTS Integration**: in Home Assistant App mode, Homer now uses the Speech-to-Text and Text-to-Speech engines configured in Home Assistant's **Voice Assistants** (including Home Assistant Cloud STT & neural voices like *Colette*, Piper, Whisper, etc.) automatically over the Supervisor WebSocket — standalone STT/TTS settings are hidden in HA App mode and replaced by a single **Home Assistant Assist** card.
 - **Hybrid & Full HA Assist Modes**: choose between **Hybrid** (default: HA Assist STT + TTS with Homer's ultra-fast Decision API & IR blaster) or **Full HA Assist** (`stt -> conversation -> tts` routed through whichever Conversation Agent is selected in Home Assistant).

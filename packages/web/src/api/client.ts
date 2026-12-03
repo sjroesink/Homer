@@ -69,10 +69,14 @@ export function defaultSatelliteWsUrl(): string {
 }
 
 async function fetchJson<T>(subPath: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
   const res = await fetch(resolveRelativeUrl(subPath), {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...headers,
       ...(init?.headers ?? {})
     }
   });
@@ -98,7 +102,8 @@ export const homerApi = {
     fetchJson<HaIntegrationStatus>("api/ha/integration/status"),
   installHaIntegration: () =>
     fetchJson<HaIntegrationStatus>("api/ha/integration/install", {
-      method: "POST"
+      method: "POST",
+      body: "{}"
     }),
   getSatellites: () => fetchJson<SatelliteInfo[]>("api/satellites"),
   getWakeWords: () => fetchJson<WakeWordListResponse>("api/wakewords"),
