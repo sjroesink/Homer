@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to Homer",
-        "description": "Register Homer as a Home Assistant Assist conversation agent. When running Homer as a Home Assistant App (Add-on), use http://localhost:3156 or http://<your-ha-ip>:3156.",
+        "description": "Register Homer as a Home Assistant Assist conversation agent. When running Homer as a Home Assistant App (Add-on), use http://localhost:3156 or http://homeassistant.local:3156.",
         "data": {
           "name": "Assistant Name",
           "url": "Homer URL",

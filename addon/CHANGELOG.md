@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.9
+- **Fix HA Integration Translation Error (`UNCLOSED_TAG`)**: removed `<your-ha-ip>` / `<je-ha-ip>` angle brackets from `custom_components/homer` translation strings so Home Assistant's ICU MessageFormat parser renders the config dialog cleanly.
+
 ## 0.3.8
 - **Homer Brand Icon & Logo**: added custom Home Assistant local brand icons (`custom_components/homer/brand/icon.png`, `icon@2x.png`, `logo.png`, `logo@2x.png`), Home Assistant App icons (`addon/icon.png`, `addon/logo.png`), and Web UI favicon.
 

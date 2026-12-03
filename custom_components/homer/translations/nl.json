@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Verbinden met Homer",
-        "description": "Registreer Homer als eigen spraakassistent (Conversatie-agent) in Home Assistant Assist. Als Homer als Home Assistant App (Add-on) draait, gebruik dan http://localhost:3156 of http://<je-ha-ip>:3156.",
+        "description": "Registreer Homer als eigen spraakassistent (Conversatie-agent) in Home Assistant Assist. Als Homer als Home Assistant App (Add-on) draait, gebruik dan http://localhost:3156 of http://homeassistant.local:3156.",
         "data": {
           "name": "Naam van assistent",
           "url": "Homer URL",
