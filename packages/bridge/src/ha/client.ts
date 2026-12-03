@@ -1,5 +1,11 @@
 import WebSocket from "ws";
-import { DecisionResult, ExposedTarget, HomerConfig } from "@homer/shared";
+import {
+  DecisionResult,
+  ExposedTarget,
+  HaAssistPipelineInfo,
+  HaAssistPipelinesResponse,
+  HomerConfig
+} from "@homer/shared";
 import { EffectiveHaConnection } from "../config/store.js";
 import {
   CatalogBuildResult,
@@ -19,6 +25,11 @@ interface PendingCommand {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
+}
+
+interface ActiveSubscription {
+  onEvent: (event: Record<string, unknown>) => void;
+  onError: (err: Error) => void;
 }
 
 export interface HaExecutionResult {
@@ -45,6 +56,7 @@ export class HomeAssistantClient {
   private ws: WebSocket | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingCommand>();
+  private subscriptions = new Map<number, ActiveSubscription>();
   private connected = false;
   private stopped = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -219,6 +231,104 @@ export class HomeAssistantClient {
     return this.callService(domain, service, serviceData, target);
   }
 
+  public async listAssistPipelines(): Promise<HaAssistPipelinesResponse> {
+    if (!this.connected) {
+      return { connected: false, preferredPipelineId: null, pipelines: [] };
+    }
+    try {
+      const res = (await this.sendCommand({
+        type: "assist_pipeline/pipeline/list"
+      })) as {
+        pipelines?: Array<Record<string, unknown>>;
+        preferred_pipeline?: string | null;
+      } | null;
+
+      const pipelines: HaAssistPipelineInfo[] = Array.isArray(res?.pipelines)
+        ? res.pipelines
+            .filter((p) => p && typeof p.id === "string")
+            .map((p) => ({
+              id: String(p.id),
+              name: typeof p.name === "string" && p.name.trim() ? p.name : String(p.id),
+              language: typeof p.language === "string" ? p.language : "en",
+              conversationEngine:
+                typeof p.conversation_engine === "string" ? p.conversation_engine : "",
+              conversationLanguage:
+                typeof p.conversation_language === "string" ? p.conversation_language : null,
+              sttEngine: typeof p.stt_engine === "string" ? p.stt_engine : null,
+              sttLanguage: typeof p.stt_language === "string" ? p.stt_language : null,
+              ttsEngine: typeof p.tts_engine === "string" ? p.tts_engine : null,
+              ttsLanguage: typeof p.tts_language === "string" ? p.tts_language : null,
+              ttsVoice: typeof p.tts_voice === "string" ? p.tts_voice : null
+            }))
+        : [];
+
+      return {
+        connected: true,
+        preferredPipelineId:
+          typeof res?.preferred_pipeline === "string" ? res.preferred_pipeline : null,
+        pipelines
+      };
+    } catch {
+      return { connected: this.connected, preferredPipelineId: null, pipelines: [] };
+    }
+  }
+
+  public async runSubscription(
+    payload: Record<string, unknown>,
+    onEvent: (event: Record<string, unknown>) => void,
+    onError?: (err: Error) => void
+  ): Promise<() => void> {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error("Home Assistant is not connected");
+    }
+    const id = this.nextId++;
+    this.subscriptions.set(id, {
+      onEvent,
+      onError: onError ?? (() => undefined)
+    });
+
+    try {
+      await this.sendCommandWithId(id, payload);
+    } catch (err) {
+      this.subscriptions.delete(id);
+      throw err;
+    }
+
+    return () => {
+      this.subscriptions.delete(id);
+    };
+  }
+
+  public sendBinary(data: Buffer): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error("Home Assistant is not connected");
+    }
+    this.ws.send(data);
+  }
+
+  public async fetchCoreUrl(
+    relativeOrAbsoluteUrl: string
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const conn = this.opts.getConnection();
+    const base = conn.httpUrl.replace(/\/+$/, "");
+    const targetUrl = /^https?:\/\//i.test(relativeOrAbsoluteUrl)
+      ? relativeOrAbsoluteUrl
+      : `${base}${relativeOrAbsoluteUrl.startsWith("/") ? "" : "/"}${relativeOrAbsoluteUrl}`;
+
+    const headers: Record<string, string> = {};
+    if (conn.token.trim()) {
+      headers.Authorization = `Bearer ${conn.token.trim()}`;
+    }
+
+    const res = await fetch(targetUrl, { headers });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch HA media (${res.status}): ${(await res.text()).slice(0, 160)}`);
+    }
+    const buffer = Buffer.from(await res.arrayBuffer());
+    const contentType = res.headers.get("content-type") ?? "";
+    return { buffer, contentType };
+  }
+
   private connect(): void {
     if (this.stopped) return;
     const conn = this.opts.getConnection();
@@ -289,6 +399,13 @@ export class HomeAssistantClient {
       return;
     }
     if (type === "event") {
+      if (typeof msg.id === "number") {
+        const sub = this.subscriptions.get(msg.id);
+        if (sub) {
+          sub.onEvent((msg.event ?? {}) as Record<string, unknown>);
+          return;
+        }
+      }
       this.handleEvent(msg.event as Record<string, unknown> | undefined);
     }
   }
@@ -432,12 +549,16 @@ export class HomeAssistantClient {
   }
 
   private sendCommand(payload: Record<string, unknown>): Promise<unknown> {
+    const id = this.nextId++;
+    return this.sendCommandWithId(id, payload);
+  }
+
+  private sendCommandWithId(id: number, payload: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         reject(new Error("Home Assistant is not connected"));
         return;
       }
-      const id = this.nextId++;
       const timeoutMs = this.opts.commandTimeoutMs ?? 5000;
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -491,6 +612,10 @@ export class HomeAssistantClient {
       p.reject(err);
     }
     this.pending.clear();
+    for (const [, sub] of this.subscriptions) {
+      sub.onError(err);
+    }
+    this.subscriptions.clear();
   }
 }
 

@@ -1,5 +1,7 @@
 import {
   FirmwareManifest,
+  HaAssistPipelinesResponse,
+  HaIntegrationStatus,
   HarmonyDeviceProfile,
   HealthResponse,
   IrDevice,
@@ -90,6 +92,14 @@ export const homerApi = {
       body: JSON.stringify(patch)
     }),
   getEntities: () => fetchJson<HaEntitiesResponse>("api/ha/entities"),
+  getHaAssistPipelines: () =>
+    fetchJson<HaAssistPipelinesResponse>("api/ha/assist/pipelines"),
+  getHaIntegrationStatus: () =>
+    fetchJson<HaIntegrationStatus>("api/ha/integration/status"),
+  installHaIntegration: () =>
+    fetchJson<HaIntegrationStatus>("api/ha/integration/install", {
+      method: "POST"
+    }),
   getSatellites: () => fetchJson<SatelliteInfo[]>("api/satellites"),
   getWakeWords: () => fetchJson<WakeWordListResponse>("api/wakewords"),
   uploadWakeWord: (req: WakeWordUploadRequest) =>

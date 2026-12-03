@@ -6,16 +6,67 @@ export const SttProviderIdSchema = z.enum([
   "wyoming",
   "deepgram",
   "groq",
-  "openai-whisper"
+  "openai-whisper",
+  "ha-assist"
 ]);
 export type SttProviderId = z.infer<typeof SttProviderIdSchema>;
 
 export const TtsProviderIdSchema = z.enum([
   "wyoming-piper",
   "openai-tts",
+  "ha-assist",
   "none"
 ]);
 export type TtsProviderId = z.infer<typeof TtsProviderIdSchema>;
+
+export const HaAssistExecutionModeSchema = z.enum(["hybrid", "full-assist"]);
+export type HaAssistExecutionMode = z.infer<typeof HaAssistExecutionModeSchema>;
+
+export const HaAssistConfigSchema = z.object({
+  pipelineId: z.string().default(""),
+  executionMode: HaAssistExecutionModeSchema.default("hybrid")
+});
+export type HaAssistConfig = z.infer<typeof HaAssistConfigSchema>;
+
+export const HaAssistPipelineInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  language: z.string(),
+  conversationEngine: z.string(),
+  conversationLanguage: z.string().nullable().optional(),
+  sttEngine: z.string().nullable().optional(),
+  sttLanguage: z.string().nullable().optional(),
+  ttsEngine: z.string().nullable().optional(),
+  ttsLanguage: z.string().nullable().optional(),
+  ttsVoice: z.string().nullable().optional()
+});
+export type HaAssistPipelineInfo = z.infer<typeof HaAssistPipelineInfoSchema>;
+
+export const HaAssistPipelinesResponseSchema = z.object({
+  connected: z.boolean(),
+  preferredPipelineId: z.string().nullable(),
+  pipelines: z.array(HaAssistPipelineInfoSchema)
+});
+export type HaAssistPipelinesResponse = z.infer<typeof HaAssistPipelinesResponseSchema>;
+
+export const HaIntegrationInstallStateSchema = z.enum([
+  "not_installed",
+  "outdated",
+  "up_to_date",
+  "unavailable"
+]);
+export type HaIntegrationInstallState = z.infer<typeof HaIntegrationInstallStateSchema>;
+
+export const HaIntegrationStatusSchema = z.object({
+  status: HaIntegrationInstallStateSchema,
+  canInstall: z.boolean(),
+  bundledVersion: z.string().nullable(),
+  installedVersion: z.string().nullable(),
+  targetPath: z.string().nullable(),
+  restartRequired: z.boolean().default(false),
+  message: z.string().optional()
+});
+export type HaIntegrationStatus = z.infer<typeof HaIntegrationStatusSchema>;
 
 export const ControllableDomainsDefault = [
   "light",
@@ -163,6 +214,7 @@ export type SatelliteOverride = z.infer<typeof SatelliteOverrideSchema>;
 export const HomerConfigSchema = z.object({
   language: LanguageSchema.default("nl"),
   homeAssistant: HomeAssistantConfigSchema.default({}),
+  haAssist: HaAssistConfigSchema.default({}),
   decision: DecisionConfigSchema.default({}),
   stt: SttConfigSchema.default({}),
   tts: TtsConfigSchema.default({}),
@@ -191,6 +243,7 @@ export const PublicHomerConfigSchema = z.object({
     url: z.string(),
     token: RedactedSecretMetaSchema
   }),
+  haAssist: HaAssistConfigSchema,
   decision: z.object({
     activeProvider: DecisionProviderIdSchema,
     timeoutMs: z.number().int(),

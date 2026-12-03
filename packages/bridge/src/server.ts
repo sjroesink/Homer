@@ -29,6 +29,7 @@ import { ConfigStore, DeepPartial } from "./config/store.js";
 import { createDefaultDecisionProviders } from "./decision/providers/index.js";
 import { DecisionRouter } from "./decision/router.js";
 import { HomeAssistantClient } from "./ha/client.js";
+import { HaIntegrationInstaller } from "./ha/integration-installer.js";
 import { HarmonyArchiveClient } from "./ir/harmony-client.js";
 import { IrExecutionService } from "./ir/service.js";
 import { IrDeviceStore } from "./ir/store.js";
@@ -36,6 +37,11 @@ import { MqttDiscoveryBridge } from "./mqtt/bridge.js";
 import { ActiveWakeWordPush, SatelliteHub } from "./satellite-hub.js";
 import { DeepgramStreamingSttProvider, MultipartWhisperSttProvider } from "./voice/cloud-stt.js";
 import { NoneTtsProvider, OpenAiTtsProvider } from "./voice/cloud-tts.js";
+import {
+  HaAssistSttProvider,
+  HaAssistTtsProvider,
+  startFullHaAssistTurn
+} from "./voice/ha-assist.js";
 import { VoicePipeline } from "./voice/pipeline.js";
 import { SttProvider, TtsProvider } from "./voice/types.js";
 import { WyomingPiperTtsProvider, WyomingSttProvider } from "./voice/wyoming.js";
@@ -50,6 +56,8 @@ export interface CreateHomerServerOptions {
   webDistDir?: string;
   firmwareDistDir?: string;
   builtinWakeWordsDir?: string;
+  bundledIntegrationDir?: string;
+  haConfigDir?: string;
   autoConnectHa?: boolean;
   logger?: boolean;
 }
@@ -275,12 +283,20 @@ export async function createHomerServer(
     new WyomingSttProvider(),
     new DeepgramStreamingSttProvider(),
     new MultipartWhisperSttProvider("groq"),
-    new MultipartWhisperSttProvider("openai-whisper")
+    new MultipartWhisperSttProvider("openai-whisper"),
+    new HaAssistSttProvider({
+      transport: haClient,
+      getPipelineId: () => configStore.getConfig().haAssist.pipelineId
+    })
   ];
 
   const ttsProviders = opts.ttsProviders ?? [
     new WyomingPiperTtsProvider(),
     new OpenAiTtsProvider(),
+    new HaAssistTtsProvider({
+      transport: haClient,
+      getPipelineId: () => configStore.getConfig().haAssist.pipelineId
+    }),
     new NoneTtsProvider()
   ];
 
@@ -303,6 +319,19 @@ export async function createHomerServer(
       Boolean(configStore.getConfig().satelliteOverrides[deviceId]?.forceIrTx),
     getActiveWakeWord: getActiveWakeWordPush,
     getDashboardState: buildDashboardState,
+    isFullAssistMode: () => {
+      const cfg = configStore.getConfig();
+      const usingHaAssist =
+        configStore.getRuntimeMode() === "ha-addon" || cfg.stt.activeProvider === "ha-assist";
+      return usingHaAssist && cfg.haAssist.executionMode === "full-assist";
+    },
+    startFullAssistTurn: (callbacks) =>
+      startFullHaAssistTurn(haClient, {
+        ...callbacks,
+        pipelineId: configStore.getConfig().haAssist.pipelineId
+      }),
+    getActiveDecisionProvider: () => configStore.getConfig().decision.activeProvider,
+    recordTrace: (trace) => pipeline.recordExternalTrace(trace),
     onTileAction: async (entityId: string) => {
       if (entityId.startsWith("ir:")) {
         const parts = entityId.split(":");
@@ -370,6 +399,12 @@ export async function createHomerServer(
     process.env.HOMER_WEB_DIR ??
     path.resolve(process.cwd(), "packages/web/dist");
 
+  const integrationInstaller = new HaIntegrationInstaller({
+    runtimeMode: configStore.getRuntimeMode(),
+    bundledDir: opts.bundledIntegrationDir,
+    haConfigDir: opts.haConfigDir
+  });
+
   // --- REST API ---
   app.get("/api/health", async () => getHealth());
 
@@ -408,6 +443,20 @@ export async function createHomerServer(
       exposed,
       inventory
     };
+  });
+
+  app.get("/api/ha/assist/pipelines", async () => haClient.listAssistPipelines());
+
+  app.get("/api/ha/integration/status", async () => integrationInstaller.getStatus());
+
+  app.post("/api/ha/integration/install", async (_request, reply) => {
+    try {
+      return integrationInstaller.install();
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : "Failed to install Homer integration"
+      });
+    }
   });
 
   app.get("/api/satellites", async () => satelliteHub.listSatellites());

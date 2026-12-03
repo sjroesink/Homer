@@ -151,6 +151,21 @@ describe("Homer Fastify HTTP & WebSocket server", () => {
     const binRes = await bundle.app.inject({ method: "GET", url: "/api/firmware/homer-box3.bin" });
     expect(binRes.statusCode).toBe(200);
     expect(binRes.rawPayload.length).toBe(4);
+
+    const pipelinesRes = await bundle.app.inject({ method: "GET", url: "/api/ha/assist/pipelines" });
+    expect(pipelinesRes.statusCode).toBe(200);
+    expect(pipelinesRes.json()).toEqual({
+      connected: false,
+      preferredPipelineId: null,
+      pipelines: []
+    });
+
+    const intStatusRes = await bundle.app.inject({
+      method: "GET",
+      url: "/api/ha/integration/status"
+    });
+    expect(intStatusRes.statusCode).toBe(200);
+    expect(intStatusRes.json().status).toBe("unavailable");
   });
 
   it("handles /ws/satellite audio turn and broadcasts trace on /ws/events", async () => {

@@ -84,6 +84,14 @@ export class VoicePipeline {
     return this.traces.slice(0, limit);
   }
 
+  public recordExternalTrace(trace: PipelineTrace): void {
+    this.traces.unshift(trace);
+    if (this.traces.length > this.maxTraces) {
+      this.traces.length = this.maxTraces;
+    }
+    this.opts.onTrace?.(trace);
+  }
+
   public async startSttSession(): Promise<{
     providerId: SttProviderId;
     session: SttSession;

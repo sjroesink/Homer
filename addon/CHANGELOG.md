@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6
+- **Home Assistant Assist STT & TTS Integration**: in Home Assistant App mode, Homer now uses the Speech-to-Text and Text-to-Speech engines configured in Home Assistant's **Voice Assistants** (including Home Assistant Cloud STT & neural voices like *Colette*, Piper, Whisper, etc.) automatically over the Supervisor WebSocket — standalone STT/TTS settings are hidden in HA App mode and replaced by a single **Home Assistant Assist** card.
+- **Hybrid & Full HA Assist Modes**: choose between **Hybrid** (default: HA Assist STT + TTS with Homer's ultra-fast Decision API & IR blaster) or **Full HA Assist** (`stt -> conversation -> tts` routed through whichever Conversation Agent is selected in Home Assistant).
+- **Universal TTS Audio Decoding (`ffmpeg`)**: automatically decodes MP3, WAV, OGG, and FLAC audio from any Home Assistant TTS engine to 16 kHz mono PCM for ESP32-S3-BOX-3 playback with zero firmware changes.
+- **1-Click Homer Conversation Agent Installer**: bundles `custom_components/homer` in the App image (`map: homeassistant_config:rw`) with a one-click **Install / Update Homer Conversation Agent in HA** button right inside Homer's Web UI so **Homer** appears directly in Home Assistant's *Voice Assistants → Conversation agent* dropdown.
+
 ## 0.3.5
 - **Global Domain, Floor, Area & Label Voice Groups**: say *"Zet alle verlichting aan"*, *"Zet alle verlichting beneden uit"*, *"Dim de lampen in de woonkamer"*, or *"Staan er nog lampen aan?"* — Homer now synthesizes virtual targets for global domains (`all:light`, `all:cover`, `all:climate`, `all:media_player`, `all:fan`, `all:switch`), Home Assistant Floors (`floor:*`, `floor_light:*`), Areas (`area:*`, `area_light:*`), and Labels (`label:*`).
 - **Device-Inherited Area & Label Resolution**: syncs Home Assistant's Device, Floor, and Label registries so the **Entities** table properly displays rooms & floors even when entities inherit their area from a parent device.

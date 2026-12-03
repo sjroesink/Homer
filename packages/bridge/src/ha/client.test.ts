@@ -329,4 +329,152 @@ describe("HomeAssistantClient", () => {
       target: { entity_id: ["light.hal", "light.woonkamer_staande_lamp"] }
     });
   });
+
+  it("lists HA Assist pipelines and streams assist_pipeline/run events + binary audio", async () => {
+    const receivedBinaries: Buffer[] = [];
+    const wss = new WebSocketServer({ port: 0 });
+    servers.push(wss);
+    const port = (wss.address() as AddressInfo).port;
+
+    wss.on("connection", (ws) => {
+      ws.send(JSON.stringify({ type: "auth_required" }));
+      ws.on("message", (raw, isBinary) => {
+        if (isBinary) {
+          const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+          receivedBinaries.push(buf);
+          // Empty trailer [handlerId] signals end-of-speech
+          if (buf.length === 1 && buf[0] === 7) {
+            ws.send(
+              JSON.stringify({
+                id: activeRunId,
+                type: "event",
+                event: {
+                  type: "stt-end",
+                  data: { stt_output: { text: "Zet alle verlichting aan" } }
+                }
+              })
+            );
+            ws.send(
+              JSON.stringify({
+                id: activeRunId,
+                type: "event",
+                event: { type: "run-end", data: {} }
+              })
+            );
+          }
+          return;
+        }
+        const msg = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+        if (msg.type === "auth") {
+          ws.send(JSON.stringify({ type: "auth_ok" }));
+          return;
+        }
+        if (msg.type === "assist_pipeline/pipeline/list") {
+          ws.send(
+            JSON.stringify({
+              id: msg.id,
+              type: "result",
+              success: true,
+              result: {
+                preferred_pipeline: "ha-cloud-nl",
+                pipelines: [
+                  {
+                    id: "ha-cloud-nl",
+                    name: "Home Assistant Cloud NL",
+                    language: "nl",
+                    conversation_engine: "conversation.homer",
+                    stt_engine: "stt.home_assistant_cloud",
+                    tts_engine: "tts.home_assistant_cloud",
+                    tts_voice: "Colette"
+                  }
+                ]
+              }
+            })
+          );
+          return;
+        }
+        if (msg.type === "assist_pipeline/run") {
+          activeRunId = Number(msg.id);
+          ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: null }));
+          ws.send(
+            JSON.stringify({
+              id: msg.id,
+              type: "event",
+              event: {
+                type: "run-start",
+                data: { runner_data: { stt_binary_handler_id: 7 } }
+              }
+            })
+          );
+          return;
+        }
+        if (msg.type === "get_states") {
+          ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: [] }));
+          return;
+        }
+        ws.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: [] }));
+      });
+    });
+
+    let activeRunId = 0;
+    const cfg = HomerConfigSchema.parse({});
+    const client = new HomeAssistantClient({
+      getConnection: () => ({
+        mode: "ha-addon",
+        httpUrl: `http://127.0.0.1:${port}`,
+        wsUrl: `ws://127.0.0.1:${port}/api/websocket`,
+        token: "valid-token"
+      }),
+      getEntityConfig: () => cfg.entities,
+      reconnectBaseMs: 50,
+      commandTimeoutMs: 2000
+    });
+    clients.push(client);
+    client.start();
+    await waitUntil(() => client.isConnected());
+
+    const list = await client.listAssistPipelines();
+    expect(list.connected).toBe(true);
+    expect(list.preferredPipelineId).toBe("ha-cloud-nl");
+    expect(list.pipelines).toHaveLength(1);
+    expect(list.pipelines[0]).toMatchObject({
+      id: "ha-cloud-nl",
+      name: "Home Assistant Cloud NL",
+      ttsVoice: "Colette"
+    });
+
+    const events: string[] = [];
+    let handlerId = -1;
+    let transcript = "";
+    const unsubscribe = await client.runSubscription(
+      {
+        type: "assist_pipeline/run",
+        start_stage: "stt",
+        end_stage: "stt",
+        input: { sample_rate: 16000 },
+        pipeline: "ha-cloud-nl"
+      },
+      (ev) => {
+        events.push(String(ev.type));
+        if (ev.type === "run-start") {
+          const data = ev.data as { runner_data?: { stt_binary_handler_id?: number } };
+          handlerId = data.runner_data?.stt_binary_handler_id ?? -1;
+        } else if (ev.type === "stt-end") {
+          const data = ev.data as { stt_output?: { text?: string } };
+          transcript = data.stt_output?.text ?? "";
+        }
+      }
+    );
+
+    await waitUntil(() => handlerId === 7);
+    client.sendBinary(Buffer.from([7, 1, 2, 3, 4]));
+    client.sendBinary(Buffer.from([7]));
+
+    await waitUntil(() => events.includes("run-end"));
+    unsubscribe();
+
+    expect(transcript).toBe("Zet alle verlichting aan");
+    expect(receivedBinaries).toHaveLength(2);
+    expect(events).toEqual(["run-start", "stt-end", "run-end"]);
+  });
 });

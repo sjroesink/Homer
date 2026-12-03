@@ -19,10 +19,21 @@ describe("@homer/shared schemas", () => {
     expect(cfg.decision.activeProvider).toBe("jev");
     expect(cfg.stt.activeProvider).toBe("wyoming");
     expect(cfg.tts.activeProvider).toBe("wyoming-piper");
+    expect(cfg.haAssist.pipelineId).toBe("");
+    expect(cfg.haAssist.executionMode).toBe("hybrid");
     expect(cfg.entities.maxTargets).toBe(255);
     expect(cfg.entities.includeGlobalGroups).toBe(true);
     expect(cfg.entities.includeFloors).toBe(true);
     expect(cfg.entities.includeLabels).toBe(true);
+
+    const assistCfg = HomerConfigSchema.parse({
+      stt: { activeProvider: "ha-assist" },
+      tts: { activeProvider: "ha-assist" },
+      haAssist: { pipelineId: "pipe-1", executionMode: "full-assist" }
+    });
+    expect(assistCfg.stt.activeProvider).toBe("ha-assist");
+    expect(assistCfg.tts.activeProvider).toBe("ha-assist");
+    expect(assistCfg.haAssist.executionMode).toBe("full-assist");
   });
 
   it("masks secrets without exposing raw keys", () => {

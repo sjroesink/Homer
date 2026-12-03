@@ -62,10 +62,25 @@ describe("ConfigStore", () => {
       token: "sup_tok_123456"
     });
     expect(store.getConfig().language).toBe("en");
+    expect(store.getConfig().stt.activeProvider).toBe("ha-assist");
+    expect(store.getConfig().tts.activeProvider).toBe("ha-assist");
+    expect(store.getConfig().haAssist.executionMode).toBe("hybrid");
     expect(store.getConfig().stt.wyoming.host).toBe("core-whisper");
     expect(store.getConfig().tts.wyomingPiper.host).toBe("core-piper");
     expect(store.getConfig().mqtt.enabled).toBe(true);
     expect(store.getConfig().mqtt.url).toBe("mqtt://core-mosquitto:1883");
+
+    // In ha-addon mode, updating config preserves ha-assist as the active STT/TTS provider
+    store.updateConfig({
+      haAssist: { pipelineId: "ha-cloud-nl", executionMode: "full-assist" },
+      stt: { activeProvider: "wyoming" }
+    });
+    expect(store.getConfig().stt.activeProvider).toBe("ha-assist");
+    expect(store.getConfig().tts.activeProvider).toBe("ha-assist");
+    expect(store.getConfig().haAssist).toEqual({
+      pipelineId: "ha-cloud-nl",
+      executionMode: "full-assist"
+    });
   });
 
   it("persists updates to config.json and redacts secrets in public config", () => {

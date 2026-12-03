@@ -3,12 +3,15 @@ import { WebSocket } from "ws";
 import {
   BridgeDashboardStateMessage,
   BridgeOutboundMessage,
+  DecisionProviderId,
+  PipelineTrace,
   SatelliteInboundMessageSchema,
   SatelliteInfo,
   SatelliteUiState,
   SttProviderId
 } from "@homer/shared";
 import { IrSatelliteTransport } from "./ir/service.js";
+import { FullAssistTurnCallbacks, FullAssistTurnSession } from "./voice/ha-assist.js";
 import { VoicePipeline } from "./voice/pipeline.js";
 import { SttSession } from "./voice/types.js";
 
@@ -17,6 +20,7 @@ interface ActiveTurn {
   startedAt: number;
   sttProvider: SttProviderId | null;
   sttSession: SttSession | null;
+  fullAssistSession: FullAssistTurnSession | null;
   pendingChunks: Buffer[];
   pendingEos: boolean;
   aborted: boolean;
@@ -57,6 +61,12 @@ export class SatelliteHub implements IrSatelliteTransport {
   private readonly onTileAction?: (entityId: string) => Promise<void>;
   private readonly onSensorTelemetry?: (sat: SatelliteInfo) => void;
   private readonly onSatellitesChange?: (list: SatelliteInfo[]) => void;
+  private readonly isFullAssistMode?: () => boolean;
+  private readonly startFullAssistTurn?: (
+    callbacks: FullAssistTurnCallbacks
+  ) => Promise<FullAssistTurnSession>;
+  private readonly getActiveDecisionProvider?: () => DecisionProviderId;
+  private readonly recordTrace?: (trace: PipelineTrace) => void;
 
   constructor(opts: {
     pipeline: VoicePipeline;
@@ -67,6 +77,10 @@ export class SatelliteHub implements IrSatelliteTransport {
     onTileAction?: (entityId: string) => Promise<void>;
     onSensorTelemetry?: (sat: SatelliteInfo) => void;
     onSatellitesChange?: (list: SatelliteInfo[]) => void;
+    isFullAssistMode?: () => boolean;
+    startFullAssistTurn?: (callbacks: FullAssistTurnCallbacks) => Promise<FullAssistTurnSession>;
+    getActiveDecisionProvider?: () => DecisionProviderId;
+    recordTrace?: (trace: PipelineTrace) => void;
   }) {
     this.pipeline = opts.pipeline;
     this.getAuthToken = opts.getAuthToken;
@@ -76,6 +90,10 @@ export class SatelliteHub implements IrSatelliteTransport {
     this.onTileAction = opts.onTileAction;
     this.onSensorTelemetry = opts.onSensorTelemetry;
     this.onSatellitesChange = opts.onSatellitesChange;
+    this.isFullAssistMode = opts.isFullAssistMode;
+    this.startFullAssistTurn = opts.startFullAssistTurn;
+    this.getActiveDecisionProvider = opts.getActiveDecisionProvider;
+    this.recordTrace = opts.recordTrace;
   }
 
   public refreshOverrides(): void {
@@ -181,7 +199,9 @@ export class SatelliteHub implements IrSatelliteTransport {
             : Array.isArray(data)
               ? Buffer.concat(data)
               : Buffer.from(data);
-          if (sat.activeTurn.sttSession) {
+          if (sat.activeTurn.fullAssistSession) {
+            sat.activeTurn.fullAssistSession.pushAudio(buf);
+          } else if (sat.activeTurn.sttSession) {
             sat.activeTurn.sttSession.pushAudio(buf);
           } else {
             sat.activeTurn.pendingChunks.push(buf);
@@ -231,6 +251,7 @@ export class SatelliteHub implements IrSatelliteTransport {
           if (existing.activeTurn) {
             existing.activeTurn.aborted = true;
             existing.activeTurn.sttSession?.abort();
+            existing.activeTurn.fullAssistSession?.abort();
           }
           try {
             existing.socket.close();
@@ -352,6 +373,7 @@ export class SatelliteHub implements IrSatelliteTransport {
         if (sat.activeTurn) {
           sat.activeTurn.aborted = true;
           sat.activeTurn.sttSession?.abort();
+          sat.activeTurn.fullAssistSession?.abort();
         }
         this.satellites.delete(deviceId);
         this.emitChange();
@@ -384,6 +406,7 @@ export class SatelliteHub implements IrSatelliteTransport {
     if (sat.activeTurn) {
       sat.activeTurn.aborted = true;
       sat.activeTurn.sttSession?.abort();
+      sat.activeTurn.fullAssistSession?.abort();
       sat.activeTurn = null;
     }
 
@@ -392,6 +415,7 @@ export class SatelliteHub implements IrSatelliteTransport {
       startedAt: performance.now(),
       sttProvider: null,
       sttSession: null,
+      fullAssistSession: null,
       pendingChunks: [],
       pendingEos: false,
       aborted: false
@@ -407,6 +431,130 @@ export class SatelliteHub implements IrSatelliteTransport {
       turnId,
       chime: "none"
     });
+
+    if (this.isFullAssistMode?.() && this.startFullAssistTurn) {
+      let heardPreview = "";
+      let sttMsCaptured = 0;
+      try {
+        const session = await this.startFullAssistTurn({
+          onTranscript: (transcript, sttMs) => {
+            if (turn.aborted) return;
+            sttMsCaptured = sttMs;
+            const heard = transcript.trim();
+            if (!heard) return;
+            heardPreview = `"${heard.slice(0, 44)}"`;
+            this.sendJson(sat.socket, {
+              type: "ui_state",
+              state: "processing",
+              turnId,
+              title: heardPreview,
+              subtitle: `STT ${sttMs} ms · HA Assist...`
+            });
+          },
+          onIntentResult: ({ speech, isError, intentMs }) => {
+            if (turn.aborted) return;
+            const state: SatelliteUiState = isError ? "error" : "success";
+            const latencyMs = sttMsCaptured + intentMs;
+            this.setUiState(sat, state);
+            sat.info.lastLatencyMs = latencyMs;
+            const title = (speech || (isError ? "HA Assist fout" : "Klaar")).slice(0, 44);
+            const subtitle = heardPreview || (isError ? "Mislukt" : "HA Assist");
+            this.sendJson(sat.socket, {
+              type: "ui_state",
+              state,
+              turnId,
+              title,
+              subtitle,
+              latencyMs,
+              chime: isError ? "error" : "success"
+            });
+          },
+          onTtsAudio: (pcm16k, spokenText) => {
+            if (turn.aborted) return;
+            this.streamTtsToSatellite(sat.socket, turnId, pcm16k, spokenText);
+          },
+          onError: (msg) => {
+            if (turn.aborted) return;
+            this.setUiState(sat, "error");
+            this.sendJson(sat.socket, {
+              type: "ui_state",
+              state: "error",
+              turnId,
+              title: "HA Assist",
+              subtitle: msg.slice(0, 44),
+              chime: "error"
+            });
+          },
+          onComplete: (summary) => {
+            if (turn.aborted) return;
+            const actionTotalMs = summary.sttMs + summary.intentMs;
+            const totalMs = actionTotalMs + summary.ttsMs;
+            sat.info.lastLatencyMs = actionTotalMs;
+            this.recordTrace?.({
+              id: crypto.randomUUID(),
+              timestamp: new Date().toISOString(),
+              source: "ha-assist",
+              satelliteId: sat.info.deviceId,
+              satelliteName: sat.info.name,
+              dryRun: false,
+              transcript: summary.transcript || "(empty)",
+              sttProvider: "ha-assist",
+              decisionProvider: this.getActiveDecisionProvider?.() ?? "jev",
+              ttsProvider: "ha-assist",
+              decisionStatus: summary.isError ? "error" : "ok",
+              intentType: summary.isError ? "none" : "control",
+              targetId: null,
+              targetName: "HA Assist Pipeline",
+              action: "none",
+              level: null,
+              confidence: summary.isError ? 0 : 1,
+              isCommandProbability: summary.isError ? 0 : 1,
+              executed: !summary.isError,
+              responseText: summary.responseText || summary.errorMessage || "",
+              errorMessage: summary.errorMessage,
+              latency: {
+                sttMs: summary.sttMs,
+                decisionMs: summary.intentMs,
+                haMs: 0,
+                ttsMs: summary.ttsMs,
+                actionTotalMs,
+                totalMs
+              }
+            });
+            this.emitChange();
+          }
+        });
+
+        if (turn.aborted || sat.activeTurn !== turn) {
+          session.abort();
+          return;
+        }
+        turn.sttProvider = "ha-assist";
+        turn.fullAssistSession = session;
+        for (const chunk of turn.pendingChunks) {
+          session.pushAudio(chunk);
+        }
+        turn.pendingChunks = [];
+        if (turn.pendingEos) {
+          void this.handleEos(sat, turnId);
+        }
+      } catch (err) {
+        if (sat.activeTurn === turn) {
+          sat.activeTurn = null;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        this.setUiState(sat, "error");
+        this.sendJson(sat.socket, {
+          type: "ui_state",
+          state: "error",
+          turnId,
+          title: "HA Assist Error",
+          subtitle: msg.slice(0, 40),
+          chime: "error"
+        });
+      }
+      return;
+    }
 
     try {
       const { providerId, session } = await this.pipeline.startSttSession();
@@ -443,6 +591,17 @@ export class SatelliteHub implements IrSatelliteTransport {
   private async handleEos(sat: ConnectedSatellite, turnId: string): Promise<void> {
     const turn = sat.activeTurn;
     if (!turn || turn.turnId !== turnId) return;
+    if (turn.fullAssistSession) {
+      sat.activeTurn = null;
+      this.setUiState(sat, "processing");
+      this.sendJson(sat.socket, {
+        type: "ui_state",
+        state: "processing",
+        turnId
+      });
+      turn.fullAssistSession.finish();
+      return;
+    }
     if (!turn.sttSession || !turn.sttProvider) {
       // STT TCP handshake is still connecting; handleEos will re-run once ready.
       turn.pendingEos = true;

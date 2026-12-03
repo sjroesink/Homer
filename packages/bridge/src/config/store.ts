@@ -114,6 +114,7 @@ export class ConfigStore {
         url: effectiveHa.httpUrl,
         token: maskSecret(effectiveHa.token)
       },
+      haAssist: structuredClone(c.haAssist),
       decision: {
         activeProvider: c.decision.activeProvider,
         timeoutMs: c.decision.timeoutMs,
@@ -210,6 +211,10 @@ export class ConfigStore {
       patch as Record<string, unknown>
     );
     const validated = HomerConfigSchema.parse(merged);
+    if (this.runtimeMode === "ha-addon") {
+      validated.stt.activeProvider = "ha-assist";
+      validated.tts.activeProvider = "ha-assist";
+    }
     this.config = validated;
     this.persist();
     for (const listener of this.listeners) {
@@ -273,6 +278,11 @@ export class ConfigStore {
     }
     if (!parsed.stt.groq.apiKey && this.env.GROQ_API_KEY) {
       parsed.stt.groq.apiKey = this.env.GROQ_API_KEY;
+    }
+
+    if (this.runtimeMode === "ha-addon") {
+      parsed.stt.activeProvider = "ha-assist";
+      parsed.tts.activeProvider = "ha-assist";
     }
 
     return parsed;
