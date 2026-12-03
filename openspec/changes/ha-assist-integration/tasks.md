@@ -21,4 +21,4 @@
 
 ## 5. End-to-End Verification & Release
 
-- [ ] 5.1 Run full monorepo verification (`pnpm --filter @homer/shared build && pnpm -r typecheck && pnpm -r test && pnpm -r build`), bump version in `packages/shared/src/index.ts`, `addon/config.yaml`, `addon/CHANGELOG.md`, and `custom_components/homer/manifest.json`, push to `main`, and verify the GitHub Actions Docker build & GHCR publish succeeds cleanly.
+- [x] 5.1 Run full monorepo verification (`pnpm --filter @homer/shared build && pnpm -r typecheck && pnpm -r test && pnpm -r build`), bump version in `packages/shared/src/index.ts`, `addon/config.yaml`, `addon/CHANGELOG.md`, and `custom_components/homer/manifest.json`, push to `main`, and verify the GitHub Actions Docker build & GHCR publish succeeds cleanly.
