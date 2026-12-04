@@ -25,6 +25,11 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
   const [inventory, setInventory] = useState<HaEntityInventoryItem[]>([]);
   const [irDevices, setIrDevices] = useState<IrDevice[]>([]);
   const [tempEntity, setTempEntity] = useState(config?.dashboard.temperatureEntityId ?? "");
+  const [screenOffEnabled, setScreenOffEnabled] = useState(
+    config?.dashboard.screenOffEnabled ?? true
+  );
+  const [dimAfterSec, setDimAfterSec] = useState(config?.dashboard.dimAfterSec ?? 20);
+  const [offAfterSec, setOffAfterSec] = useState(config?.dashboard.offAfterSec ?? 60);
   const [tiles, setTiles] = useState<QuickTileConfig[]>([
     { label: "", entityId: "" },
     { label: "", entityId: "" },
@@ -48,6 +53,9 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
   useEffect(() => {
     if (!config) return;
     setTempEntity(config.dashboard.temperatureEntityId ?? "");
+    setScreenOffEnabled(config.dashboard.screenOffEnabled ?? true);
+    setDimAfterSec(config.dashboard.dimAfterSec ?? 20);
+    setOffAfterSec(config.dashboard.offAfterSec ?? 60);
     const next: QuickTileConfig[] = [0, 1, 2, 3].map((i) => ({
       label: config.dashboard.tiles[i]?.label ?? "",
       entityId: config.dashboard.tiles[i]?.entityId ?? ""
@@ -121,7 +129,10 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
       const updated = await homerApi.updateConfig({
         dashboard: {
           temperatureEntityId: tempEntity.trim(),
-          tiles: cleanedTiles
+          tiles: cleanedTiles,
+          screenOffEnabled,
+          dimAfterSec: Math.max(0, Math.min(3600, Math.round(Number(dimAfterSec) || 0))),
+          offAfterSec: Math.max(5, Math.min(3600, Math.round(Number(offAfterSec) || 60)))
         }
       });
       onConfigUpdated(updated);
@@ -253,6 +264,54 @@ export function SatellitesView({ satellites, config, onConfigUpdated }: Satellit
               </option>
             ))}
           </select>
+        </div>
+
+        <div
+          className="card"
+          style={{ background: "var(--surface-2)", padding: 12, marginTop: 12 }}
+        >
+          <strong style={{ display: "block", marginBottom: 6 }}>
+            Radar Display Auto-Sleep (Sensor Dock AT581X)
+          </strong>
+          <p className="muted" style={{ marginTop: 0, marginBottom: 10, fontSize: 13 }}>
+            Automatically turns the BOX-3 backlight completely off (0%) when no motion is detected.
+            Wakes immediately on radar presence, wake word, or first screen tap.
+          </p>
+          <div className="field" style={{ marginBottom: 10 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={screenOffEnabled}
+                onChange={(e) => setScreenOffEnabled(e.target.checked)}
+              />
+              Turn screen completely off (0%) when idle without motion
+            </label>
+          </div>
+          <div className="grid-2">
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="box3-dim-sec">Dim screen (18%) after (seconds, 0 = skip dim)</label>
+              <input
+                id="box3-dim-sec"
+                type="number"
+                min={0}
+                max={3600}
+                value={dimAfterSec}
+                onChange={(e) => setDimAfterSec(Number(e.target.value))}
+              />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="box3-off-sec">Turn screen OFF (0%) after (seconds)</label>
+              <input
+                id="box3-off-sec"
+                type="number"
+                min={5}
+                max={3600}
+                disabled={!screenOffEnabled}
+                value={offAfterSec}
+                onChange={(e) => setOffAfterSec(Number(e.target.value))}
+              />
+            </div>
+          </div>
         </div>
 
         <div className="grid-2" style={{ marginTop: 12 }}>

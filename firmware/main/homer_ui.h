@@ -33,6 +33,10 @@ typedef struct {
     char temp_str[16];
     char wake_word[40];
     int lights_on;
+    bool has_display_sleep;
+    bool screen_off_enabled;
+    int dim_after_sec;
+    int off_after_sec;
     homer_ui_tile_t tiles[HOMER_MAX_TILES];
 } homer_ui_dashboard_t;
 
@@ -45,6 +49,7 @@ void homer_ui_set_connection_status(bool wifi_ok, bool bridge_ok);
 void homer_ui_update_dashboard(const homer_ui_dashboard_t *dash);
 void homer_ui_set_audio_level(uint8_t level_0_to_100);
 void homer_ui_wake_display(void);
+void homer_ui_set_presence(bool present);
 void homer_ui_set_local_temp(float temp_c);
 
 #ifdef __cplusplus

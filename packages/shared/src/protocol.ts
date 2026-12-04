@@ -138,7 +138,10 @@ export const BridgeDashboardStateMessageSchema = z.object({
   tempText: z.string(),
   lightsOn: z.number().int().nonnegative(),
   wakeWord: z.string(),
-  tiles: z.array(DashboardTileStateSchema).max(4)
+  tiles: z.array(DashboardTileStateSchema).max(4),
+  screenOffEnabled: z.boolean().optional(),
+  dimAfterSec: z.number().int().min(0).max(3600).optional(),
+  offAfterSec: z.number().int().min(5).max(3600).optional()
 });
 export type BridgeDashboardStateMessage = z.infer<typeof BridgeDashboardStateMessageSchema>;
 

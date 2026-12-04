@@ -229,7 +229,10 @@ export async function createHomerServer(
       tempText,
       lightsOn,
       wakeWord,
-      tiles
+      tiles,
+      screenOffEnabled: cfg.dashboard.screenOffEnabled,
+      dimAfterSec: cfg.dashboard.dimAfterSec,
+      offAfterSec: cfg.dashboard.offAfterSec
     };
   };
   const eventClients = new Set<WebSocket>();

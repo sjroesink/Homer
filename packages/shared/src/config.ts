@@ -193,7 +193,10 @@ export type QuickTileConfig = z.infer<typeof QuickTileConfigSchema>;
 
 export const DashboardConfigSchema = z.object({
   temperatureEntityId: z.string().default(""),
-  tiles: z.array(QuickTileConfigSchema).max(4).default([])
+  tiles: z.array(QuickTileConfigSchema).max(4).default([]),
+  screenOffEnabled: z.boolean().default(true),
+  dimAfterSec: z.number().int().min(0).max(3600).default(20),
+  offAfterSec: z.number().int().min(5).max(3600).default(60)
 });
 export type DashboardConfig = z.infer<typeof DashboardConfigSchema>;
 

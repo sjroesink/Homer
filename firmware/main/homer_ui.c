@@ -12,11 +12,16 @@
 
 static const char *TAG = "homer_ui";
 
-// Brightness & auto-dimming
+// Brightness & radar-aware 2-stage display sleep
 static const int BRIGHTNESS_ACTIVE = 88;
 static const int BRIGHTNESS_AMBIENT = 18;
-static const int64_t AUTO_DIM_AFTER_US = 30LL * 1000000LL;
 static const int64_t AUTO_IDLE_AFTER_US = 6000000LL; // 6s after success/error so heard text is readable
+
+typedef enum {
+    DISP_ACTIVE = 0,
+    DISP_DIMMED = 1,
+    DISP_OFF = 2
+} disp_power_t;
 
 // LVGL widgets - Page 0 (Clock + Animated Homer Eyes + Tap-to-Speak)
 static lv_obj_t *s_tileview = NULL;
@@ -74,11 +79,15 @@ static homer_ui_dashboard_t s_dash = {
 
 static volatile uint8_t s_audio_level = 0;
 static volatile bool s_wake_req = false;
+static volatile bool s_radar_present = false;
 
 // Animation & backlight bookkeeping (LVGL thread only)
 static int64_t s_last_activity_us = 0;
 static int64_t s_state_entered_us = 0;
-static bool s_is_dimmed = false;
+static disp_power_t s_disp_power = DISP_ACTIVE;
+static bool s_screen_off_enabled = true;
+static int s_dim_after_sec = 20;
+static int s_off_after_sec = 60;
 static uint32_t s_anim_tick = 0;
 static uint32_t s_next_blink_tick = 70;
 static int s_blink_phase = 0; // 0 = idle, 1..4 = blink frames
@@ -86,8 +95,12 @@ static int s_blink_phase = 0; // 0 = idle, 1..4 = blink frames
 static void wake_backlight(void)
 {
     s_last_activity_us = esp_timer_get_time();
-    if (s_is_dimmed) {
-        s_is_dimmed = false;
+    if (s_disp_power == DISP_OFF) {
+        s_disp_power = DISP_ACTIVE;
+        bsp_display_backlight_on();
+        bsp_display_brightness_set(BRIGHTNESS_ACTIVE);
+    } else if (s_disp_power == DISP_DIMMED) {
+        s_disp_power = DISP_ACTIVE;
         bsp_display_brightness_set(BRIGHTNESS_ACTIVE);
     }
 }
@@ -95,6 +108,11 @@ static void wake_backlight(void)
 static void on_home_clicked(lv_event_t *e)
 {
     (void)e;
+    if (s_disp_power == DISP_OFF) {
+        // First tap on a black screen wakes the display without triggering a voice turn
+        wake_backlight();
+        return;
+    }
     wake_backlight();
     if (s_cur_state == HOMER_UI_MUTED) {
         return;
@@ -106,6 +124,11 @@ static void on_home_clicked(lv_event_t *e)
 
 static void on_quick_tile_clicked(lv_event_t *e)
 {
+    if (s_disp_power == DISP_OFF) {
+        // First tap on a black screen wakes the display without toggling a tile
+        wake_backlight();
+        return;
+    }
     wake_backlight();
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (idx < 0 || idx >= HOMER_MAX_TILES) return;
@@ -263,7 +286,7 @@ static void ui_refresh_timer_cb(lv_timer_t *timer)
     homer_ui_dashboard_t dash_copy;
     char local_temp_copy[16] = "";
 
-    if (s_wake_req) {
+    if (s_wake_req || s_radar_present) {
         s_wake_req = false;
         wake_backlight();
     }
@@ -343,6 +366,14 @@ static void ui_refresh_timer_cb(lv_timer_t *timer)
     }
 
     if (do_dash) {
+        if (dash_copy.has_display_sleep) {
+            s_screen_off_enabled = dash_copy.screen_off_enabled;
+            s_dim_after_sec = dash_copy.dim_after_sec < 0 ? 0 : dash_copy.dim_after_sec;
+            s_off_after_sec = dash_copy.off_after_sec < 5 ? 5 : dash_copy.off_after_sec;
+            if (!s_screen_off_enabled && s_disp_power == DISP_OFF) {
+                wake_backlight();
+            }
+        }
         apply_dashboard_widgets(&dash_copy, local_temp_copy);
         if (s_cur_state == HOMER_UI_IDLE && dash_copy.wake_word[0]) {
             char prompt[64];
@@ -351,11 +382,28 @@ static void ui_refresh_timer_cb(lv_timer_t *timer)
         }
     }
 
-    // Auto-dim after 30s idle
-    if (!s_is_dimmed && s_cur_state == HOMER_UI_IDLE &&
-        (now_us - s_last_activity_us) >= AUTO_DIM_AFTER_US) {
-        s_is_dimmed = true;
-        bsp_display_brightness_set(BRIGHTNESS_AMBIENT);
+    // 2-stage display sleep when idle/muted and no radar presence
+    if (!s_radar_present && (s_cur_state == HOMER_UI_IDLE || s_cur_state == HOMER_UI_MUTED)) {
+        int64_t idle_us = now_us - s_last_activity_us;
+        int64_t dim_us = (int64_t)s_dim_after_sec * 1000000LL;
+        int64_t off_us = (int64_t)s_off_after_sec * 1000000LL;
+
+        if (s_screen_off_enabled && s_disp_power != DISP_OFF && idle_us >= off_us) {
+            s_disp_power = DISP_OFF;
+            bsp_display_brightness_set(0);
+            bsp_display_backlight_off();
+            ESP_LOGI(TAG, "Display OFF after %d s without motion", s_off_after_sec);
+        } else if (s_disp_power == DISP_ACTIVE && s_dim_after_sec > 0 &&
+                   (!s_screen_off_enabled || s_dim_after_sec < s_off_after_sec) &&
+                   idle_us >= dim_us) {
+            s_disp_power = DISP_DIMMED;
+            bsp_display_brightness_set(BRIGHTNESS_AMBIENT);
+        }
+    }
+
+    // Skip eye animation redraws while backlight is completely off
+    if (s_disp_power == DISP_OFF) {
+        return;
     }
 
     // Animate Homer Eyes according to current state
@@ -413,8 +461,9 @@ static void ui_refresh_timer_cb(lv_timer_t *timer)
             if (cycle >= 40 && cycle < 65) glance_x = -8;
             else if (cycle >= 110 && cycle < 135) glance_x = 8;
 
-            uint32_t eye_col = s_is_dimmed ? 0x1D4ED8 : 0x38BDF8;
-            apply_eye_geometry(50, eye_h, 24, glance_x, 0, eye_col, !s_is_dimmed);
+            bool dimmed = (s_disp_power == DISP_DIMMED);
+            uint32_t eye_col = dimmed ? 0x1D4ED8 : 0x38BDF8;
+            apply_eye_geometry(50, eye_h, 24, glance_x, 0, eye_col, !dimmed);
             lv_obj_set_style_border_color(s_face_box, lv_color_hex(0x162238), 0);
             update_eq_bars(false, 0);
             break;
@@ -713,6 +762,14 @@ void homer_ui_set_audio_level(uint8_t level_0_to_100)
 void homer_ui_wake_display(void)
 {
     s_wake_req = true;
+}
+
+void homer_ui_set_presence(bool present)
+{
+    s_radar_present = present;
+    if (present) {
+        s_wake_req = true;
+    }
 }
 
 void homer_ui_set_local_temp(float temp_c)

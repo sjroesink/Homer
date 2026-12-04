@@ -21,6 +21,9 @@ describe("@homer/shared schemas", () => {
     expect(cfg.tts.activeProvider).toBe("wyoming-piper");
     expect(cfg.haAssist.pipelineId).toBe("");
     expect(cfg.haAssist.executionMode).toBe("hybrid");
+    expect(cfg.dashboard.screenOffEnabled).toBe(true);
+    expect(cfg.dashboard.dimAfterSec).toBe(20);
+    expect(cfg.dashboard.offAfterSec).toBe(60);
     expect(cfg.entities.maxTargets).toBe(255);
     expect(cfg.entities.includeGlobalGroups).toBe(true);
     expect(cfg.entities.includeFloors).toBe(true);

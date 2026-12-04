@@ -85,9 +85,9 @@ static void dock_sensor_task(void *arg)
                 last_presence = present;
                 changed = true;
                 ESP_LOGI(TAG, "Radar presence: %s", present ? "PRESENT" : "CLEAR");
-                if (present) {
-                    homer_ui_wake_display();
-                }
+                homer_ui_set_presence(present);
+            } else if (present) {
+                homer_ui_set_presence(true);
             }
         }
 

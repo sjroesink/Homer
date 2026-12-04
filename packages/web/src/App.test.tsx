@@ -94,7 +94,10 @@ describe("Homer Web UI components", () => {
           },
           dashboard: {
             temperatureEntityId: "",
-            tiles: []
+            tiles: [],
+            screenOffEnabled: true,
+            dimAfterSec: 20,
+            offAfterSec: 60
           },
           mqtt: {
             enabled: false,
@@ -206,7 +209,10 @@ describe("Homer Web UI components", () => {
           },
           dashboard: {
             temperatureEntityId: "",
-            tiles: []
+            tiles: [],
+            screenOffEnabled: true,
+            dimAfterSec: 20,
+            offAfterSec: 60
           },
           mqtt: {
             enabled: false,

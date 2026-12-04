@@ -160,11 +160,20 @@ static void handle_ws_json(const char *json_str)
         cJSON *lights_j = cJSON_GetObjectItem(root, "lightsOn");
         cJSON *ww_j = cJSON_GetObjectItem(root, "wakeWord");
         cJSON *tiles_j = cJSON_GetObjectItem(root, "tiles");
+        cJSON *scr_off_j = cJSON_GetObjectItem(root, "screenOffEnabled");
+        cJSON *dim_sec_j = cJSON_GetObjectItem(root, "dimAfterSec");
+        cJSON *off_sec_j = cJSON_GetObjectItem(root, "offAfterSec");
 
         if (cJSON_IsString(time_j)) strncpy(dash.time_str, time_j->valuestring, sizeof(dash.time_str) - 1);
         if (cJSON_IsString(date_j)) strncpy(dash.date_str, date_j->valuestring, sizeof(dash.date_str) - 1);
         if (cJSON_IsString(temp_j)) strncpy(dash.temp_str, temp_j->valuestring, sizeof(dash.temp_str) - 1);
         if (cJSON_IsNumber(lights_j)) dash.lights_on = (int)lights_j->valuedouble;
+        if (cJSON_IsBool(scr_off_j) || cJSON_IsNumber(dim_sec_j) || cJSON_IsNumber(off_sec_j)) {
+            dash.has_display_sleep = true;
+            dash.screen_off_enabled = cJSON_IsBool(scr_off_j) ? cJSON_IsTrue(scr_off_j) : true;
+            dash.dim_after_sec = cJSON_IsNumber(dim_sec_j) ? (int)dim_sec_j->valuedouble : 20;
+            dash.off_after_sec = cJSON_IsNumber(off_sec_j) ? (int)off_sec_j->valuedouble : 60;
+        }
         if (cJSON_IsString(ww_j)) {
             strncpy(dash.wake_word, ww_j->valuestring, sizeof(dash.wake_word) - 1);
         } else {

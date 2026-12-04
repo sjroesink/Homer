@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.10
+- **Radar Auto-Sleep Display (`v0.3.10` firmware)**: automatically dims the ESP32-S3-BOX-3 screen to 18% after 20s and turns the backlight completely **OFF (0%)** after 60s when no motion is detected by the Sensor Dock's AT581X 5.8 GHz radar sensor.
+- **Instant Wake + Smart First-Tap**: wakes immediately on radar presence, wake word, or screen tap; the first tap on a turned-off screen only wakes the display without accidentally triggering a voice command or quick tile.
+- **Configurable from Homer Web UI**: adjust the screen-off toggle and dim/off timeouts live under **Satellites → Radar Display Auto-Sleep** without reflashing.
+
 ## 0.3.9
 - **Fix HA Integration Translation Error (`UNCLOSED_TAG`)**: removed `<your-ha-ip>` / `<je-ha-ip>` angle brackets from `custom_components/homer` translation strings so Home Assistant's ICU MessageFormat parser renders the config dialog cleanly.
 
